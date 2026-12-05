@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../src/db/schema'
 import type { Category } from '../src/db/types'
-import { moveCategory } from '../src/db/repo'
+import { countCategoryUsage, deleteCategory, moveCategory } from '../src/db/repo'
 import { exportBackup, importBackup } from '../src/io/backup'
 import { freshDb } from './helpers'
 
@@ -49,6 +49,36 @@ describe('分類換大類', () => {
   it('不能放進別的種類或子分類底下', async () => {
     expect(await moveCategory('lunch', 'salary')).toBe('invalid')
     expect(await moveCategory('lunch', 'game')).toBe('invalid')
+  })
+
+  it('刪除未使用的分類時連同子分類一起徹底刪除', async () => {
+    expect((await countCategoryUsage('food')).usedCount).toBe(0)
+    expect(await deleteCategory('food')).toBe('deleted')
+    expect(await db.categories.get('food')).toBeUndefined()
+    expect(await db.categories.get('lunch')).toBeUndefined()
+  })
+
+  it('刪除已使用的分類時可將交易轉移到目標分類並徹底刪除', async () => {
+    await db.transactions.clear()
+    await db.transactions.put({
+      id: 'tx-1',
+      bookId: 'b',
+      kind: 'expense',
+      date: '2026-12-05',
+      amount: 100,
+      accountId: 'acc',
+      categoryId: 'lunch',
+      note: '便當',
+      tags: [],
+      status: 'confirmed',
+      createdAt: 1,
+      updatedAt: 1,
+    })
+    expect((await countCategoryUsage('food')).usedCount).toBe(1)
+    expect(await deleteCategory('food', { migrateToId: 'fun' })).toBe('deleted')
+    expect(await db.categories.get('food')).toBeUndefined()
+    expect(await db.categories.get('lunch')).toBeUndefined()
+    expect((await db.transactions.get('tx-1'))?.categoryId).toBe('fun')
   })
 })
 

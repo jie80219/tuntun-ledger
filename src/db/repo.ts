@@ -89,14 +89,40 @@ export async function saveCategory(c: Category) {
   await db.categories.put(stamp(c))
 }
 
-export async function deleteCategory(id: string) {
-  const used = await db.transactions.where('categoryId').equals(id).count()
+export async function countCategoryUsage(id: string) {
   const children = await db.categories.where('parentId').equals(id).toArray()
-  if (used || children.length) {
+  const ids = [id, ...children.map((c) => c.id)]
+  const txCount = await db.transactions.where('categoryId').anyOf(ids).count()
+  const recCount = await db.recurring.filter((r) => !!r.template.categoryId && ids.includes(r.template.categoryId)).count()
+  return { ids, childrenCount: children.length, usedCount: txCount + recCount }
+}
+
+export async function deleteCategory(id: string, options?: { migrateToId?: string; forceHide?: boolean }) {
+  const { ids, usedCount } = await countCategoryUsage(id)
+  if (options?.forceHide) {
     await db.categories.update(id, { hidden: true, updatedAt: Date.now() })
     return 'hidden' as const
   }
-  await db.categories.delete(id)
+  if (usedCount > 0) {
+    if (options?.migrateToId) {
+      const targetId = options.migrateToId
+      const now = Date.now()
+      await db.transaction('rw', [db.transactions, db.recurring, db.categories], async () => {
+        await db.transactions.where('categoryId').anyOf(ids).modify({ categoryId: targetId, updatedAt: now })
+        await db.recurring
+          .filter((r) => !!r.template.categoryId && ids.includes(r.template.categoryId))
+          .modify((r) => {
+            r.template.categoryId = targetId
+            r.updatedAt = now
+          })
+        await db.categories.bulkDelete(ids)
+      })
+      return 'deleted' as const
+    }
+    await db.categories.update(id, { hidden: true, updatedAt: Date.now() })
+    return 'hidden' as const
+  }
+  await db.categories.bulkDelete(ids)
   return 'deleted' as const
 }
 

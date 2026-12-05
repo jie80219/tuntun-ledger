@@ -4,7 +4,7 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { useRoute } from 'vue-router'
 import { uid } from '../db/schema'
 import type { Category, CategoryKind, MerchantRule } from '../db/types'
-import { deleteCategory, moveCategory, reorder, saveCategory } from '../db/repo'
+import { countCategoryUsage, deleteCategory, moveCategory, reorder, saveCategory } from '../db/repo'
 import { getRules, setRules } from '../io/rules'
 import { useBook } from '../composables/useBook'
 import { useUi } from '../stores/ui'
@@ -125,9 +125,54 @@ async function toggleHidden() {
   await saveCategory({ ...c, hidden: !c.hidden })
   edit.value = null
 }
+const deleteConfirm = ref<{ id: string; name: string; ids: string[]; childrenCount: number; usedCount: number } | null>(null)
+const migrateTargetId = ref('')
+const migrateOptions = computed(() => {
+  if (!deleteConfirm.value) return []
+  const excluded = new Set(deleteConfirm.value.ids)
+  return categories.value.filter((c) => c.kind === kind.value && !c.parentId && !c.hidden && !excluded.has(c.id))
+})
+
+async function cleanupRulesFor(ids: string[]) {
+  const set = new Set(ids)
+  const next = rules.value.filter((r) => !set.has(r.categoryId))
+  if (next.length !== rules.value.length) {
+    rules.value = next
+    await setRules(ui.bookId, next)
+  }
+}
+
 async function remove() {
-  const r = await deleteCategory(edit.value!.id)
-  ui.notify(r === 'hidden' ? '分類已被使用，改為隱藏' : '已刪除')
+  const c = edit.value!
+  const usage = await countCategoryUsage(c.id)
+  if (usage.usedCount === 0 && usage.childrenCount === 0) {
+    await deleteCategory(c.id)
+    await cleanupRulesFor(usage.ids)
+    ui.notify('已刪除')
+    edit.value = null
+    return
+  }
+  deleteConfirm.value = { id: c.id, name: c.name, ...usage }
+  migrateTargetId.value = migrateOptions.value[0]?.id ?? ''
+}
+
+async function confirmDelete(mode: 'delete' | 'migrate' | 'hide') {
+  const d = deleteConfirm.value
+  if (!d) return
+  if (mode === 'hide') {
+    await deleteCategory(d.id, { forceHide: true })
+    ui.notify('已隱藏分類')
+  } else if (mode === 'migrate') {
+    if (!migrateTargetId.value) return ui.notify('請選擇要轉移到的分類')
+    await deleteCategory(d.id, { migrateToId: migrateTargetId.value })
+    await cleanupRulesFor(d.ids)
+    ui.notify('已轉移紀錄並刪除分類')
+  } else {
+    await deleteCategory(d.id)
+    await cleanupRulesFor(d.ids)
+    ui.notify('已刪除分類')
+  }
+  deleteConfirm.value = null
   edit.value = null
 }
 </script>
@@ -235,6 +280,35 @@ async function remove() {
       </div>
     </Sheet>
     <IconPicker v-if="showIcons && edit" v-model="edit.icon" :name="edit.name" :color="edit.color" @close="showIcons = false" />
+
+    <Sheet v-if="deleteConfirm" :title="`刪除「${deleteConfirm.name}」`" @close="deleteConfirm = null">
+      <template v-if="deleteConfirm.usedCount === 0">
+        <p class="help" style="margin: 0 4px 14px">
+          確定要徹底刪除「{{ deleteConfirm.name }}」及其底下的 {{ deleteConfirm.childrenCount }} 個子分類嗎？這些分類目前沒有任何交易紀錄。
+        </p>
+        <div class="sheet-actions">
+          <button class="btn ghost" @click="deleteConfirm = null">取消</button>
+          <button class="btn danger" @click="confirmDelete('delete')">確定刪除</button>
+        </div>
+      </template>
+      <template v-else>
+        <p class="help" style="margin: 0 4px 12px">
+          「{{ deleteConfirm.name }}」<template v-if="deleteConfirm.childrenCount">（含子分類）</template>共有 {{ deleteConfirm.usedCount }} 筆交易或週期使用。你可以將這些紀錄轉移到其他分類後徹底刪除，或僅隱藏此分類。
+        </p>
+        <div v-if="migrateOptions.length" class="list" style="margin-bottom: 12px">
+          <div class="field">
+            <label>轉移紀錄到</label>
+            <select v-model="migrateTargetId">
+              <option v-for="p in migrateOptions" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+          </div>
+        </div>
+        <div class="sheet-actions">
+          <button v-if="migrateOptions.length" class="btn danger" @click="confirmDelete('migrate')">轉移並刪除</button>
+          <button class="btn ghost" @click="confirmDelete('hide')">改為隱藏</button>
+        </div>
+      </template>
+    </Sheet>
   </main>
 </template>
 
