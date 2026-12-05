@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { VueDraggable } from 'vue-draggable-plus'
 import { useRoute } from 'vue-router'
 import { uid } from '../db/schema'
-import type { Category, CategoryKind } from '../db/types'
+import type { Category, CategoryKind, MerchantRule } from '../db/types'
 import { deleteCategory, moveCategory, reorder, saveCategory } from '../db/repo'
+import { getRules, setRules } from '../io/rules'
 import { useBook } from '../composables/useBook'
 import { useUi } from '../stores/ui'
 import TopBar from '../components/TopBar.vue'
@@ -20,13 +21,42 @@ const COLORS = ['#e8a87c', '#85a8c9', '#c39bd3', '#7fb59a', '#e6b450', '#d98c9f'
 
 const tops = computed(() => categories.value.filter((c) => c.kind === kind.value && !c.parentId && (showHidden.value || !c.hidden)))
 const childrenOf = (id: string) => categories.value.filter((c) => c.parentId === id && (showHidden.value || !c.hidden))
-const expanded = ref<string>()
+const selectedId = ref<string>()
+const selectedTop = computed(() => tops.value.find((c) => c.id === selectedId.value) ?? tops.value[0])
+
+// 自動歸類關鍵字規則（麻布風格）
+const rules = ref<MerchantRule[]>([])
+const newKeyword = ref('')
+onMounted(async () => {
+  rules.value = await getRules(ui.bookId)
+})
+const editRules = computed(() => (edit.value ? rules.value.filter((r) => r.categoryId === edit.value!.id) : []))
+async function addRuleKeyword() {
+  const kw = newKeyword.value.trim()
+  if (!kw || !edit.value) return
+  if (rules.value.some((r) => r.keyword.toLowerCase() === kw.toLowerCase() && r.categoryId === edit.value!.id)) {
+    newKeyword.value = ''
+    return
+  }
+  rules.value = [{ keyword: kw, categoryId: edit.value.id }, ...rules.value]
+  await setRules(ui.bookId, rules.value)
+  newKeyword.value = ''
+}
+async function removeRuleKeyword(keyword: string, categoryId: string) {
+  rules.value = rules.value.filter((r) => !(r.keyword === keyword && r.categoryId === categoryId))
+  await setRules(ui.bookId, rules.value)
+}
 
 // 拖曳用的本地清單，資料庫更新時跟著重建
 const topList = ref<Category[]>([])
 const kidList = ref<Category[]>([])
-watch(tops, (v) => (topList.value = [...v]), { immediate: true })
-watch(() => (expanded.value ? childrenOf(expanded.value) : []), (v) => (kidList.value = [...v]), { immediate: true })
+watch(tops, (v) => {
+  topList.value = [...v]
+  if (v.length && (!selectedId.value || !v.some((c) => c.id === selectedId.value))) {
+    selectedId.value = v[0].id
+  }
+}, { immediate: true })
+watch(() => (selectedTop.value ? childrenOf(selectedTop.value.id) : []), (v) => (kidList.value = [...v]), { immediate: true })
 const saveTops = () => reorder('categories', topList.value)
 const saveKids = () => reorder('categories', kidList.value)
 
@@ -113,29 +143,54 @@ async function remove() {
     </div>
     <label class="small muted hidden-toggle"><input v-model="showHidden" type="checkbox" /> 顯示已隱藏</label>
 
-    <VueDraggable v-model="topList" class="list" handle=".handle" :animation="150" :force-fallback="true" @end="saveTops">
-      <div v-for="c in topList" :key="c.id" class="grp">
-        <div class="row" :class="{ muted: c.hidden }">
-          <button class="icon-tap" @click="edit = { ...c }"><CatIcon :icon="c.icon" :color="c.color" :size="38" /></button>
-          <button class="grow plain left" @click="expanded = expanded === c.id ? undefined : c.id">
-            {{ c.name }} <span v-if="c.hidden" class="badge">隱藏</span>
-            <div class="sub">{{ childrenOf(c.id).length }} 個子分類 {{ expanded === c.id ? '▴' : '▾' }}</div>
-          </button>
-          <span class="handle" aria-label="拖曳排序">≡</span>
+    <!-- MOZE 風格雙欄分類管理 -->
+    <div class="moze-mgr card">
+      <div class="mgr-left">
+        <div class="mgr-head">
+          <span class="small muted">大類</span>
+          <button type="button" class="mini-add" @click="openNew()">＋</button>
         </div>
-        <template v-if="expanded === c.id">
-          <VueDraggable v-model="kidList" handle=".handle" :animation="150" :force-fallback="true" @end="saveKids">
-            <div v-for="ch in kidList" :key="ch.id" class="row child" :class="{ muted: ch.hidden }">
-              <button class="icon-tap" @click="edit = { ...ch }"><CatIcon :icon="ch.icon" :color="ch.color" :size="34" /></button>
-              <button class="grow plain left" @click="edit = { ...ch }">{{ ch.name }} <span v-if="ch.hidden" class="badge">隱藏</span></button>
-              <span class="handle" aria-label="拖曳排序">≡</span>
-            </div>
-          </VueDraggable>
-          <button class="row child" @click="openNew(c)"><span class="emoji">＋</span><span class="grow" style="color: var(--accent)">新增子分類</span></button>
-        </template>
+        <VueDraggable v-model="topList" class="mgr-scroll" handle=".handle" :animation="150" :force-fallback="true" @end="saveTops">
+          <div
+            v-for="c in topList"
+            :key="c.id"
+            class="mgr-item"
+            :class="{ on: selectedTop?.id === c.id, muted: c.hidden }"
+            @click="selectedId = c.id"
+          >
+            <button type="button" class="icon-tap" @click.stop="edit = { ...c }"><CatIcon :icon="c.icon" :color="c.color" :size="30" /></button>
+            <span class="mgr-name">{{ c.name }}</span>
+            <span class="handle" aria-label="拖曳排序" @click.stop>≡</span>
+          </div>
+        </VueDraggable>
       </div>
-    </VueDraggable>
-    <p class="help" style="margin-top: 10px">點圖示編輯，點名稱展開子分類，按住右邊的 ≡ 拖曳排序。要換大類，在編輯畫面改「所屬大類」。刪除已使用的分類會改為隱藏，舊交易不受影響。</p>
+
+      <div class="mgr-right">
+        <div v-if="selectedTop" class="mgr-head">
+          <button type="button" class="plain mgr-title" @click="edit = { ...selectedTop }">
+            {{ selectedTop.name }} <span class="small muted">✎</span>
+          </button>
+          <button type="button" class="mini-add" @click="openNew(selectedTop)">＋ 子類</button>
+        </div>
+        <VueDraggable v-if="selectedTop && kidList.length" v-model="kidList" class="mgr-scroll" handle=".handle" :animation="150" :force-fallback="true" @end="saveKids">
+          <div
+            v-for="ch in kidList"
+            :key="ch.id"
+            class="mgr-item"
+            :class="{ muted: ch.hidden }"
+            @click="edit = { ...ch }"
+          >
+            <CatIcon :icon="ch.icon" :color="ch.color" :size="28" />
+            <span class="mgr-name">{{ ch.name }}<span v-if="ch.hidden" class="badge" style="margin-left: 4px">隱藏</span></span>
+            <span class="handle" aria-label="拖曳排序" @click.stop>≡</span>
+          </div>
+        </VueDraggable>
+        <div v-else class="mgr-empty small muted">
+          尚無子分類，點右上「＋ 子類」新增
+        </div>
+      </div>
+    </div>
+    <p class="help" style="margin-top: 10px">點左側大類切換右側子分類；點圖示或大類名稱可編輯、設定自動歸類關鍵字；按住 ≡ 可拖曳排序。</p>
 
     <Sheet v-if="edit" :title="isNew ? (edit.parentId ? '新增子分類' : '新增分類') : '編輯分類'" @close="edit = null">
       <div class="list">
@@ -157,6 +212,19 @@ async function remove() {
             <label class="custom" :class="{ on: isCustomColor }" :style="isCustomColor ? { background: edit.color } : undefined" aria-label="自訂顏色">
               <input v-model="edit.color" type="color" />
             </label>
+          </div>
+        </div>
+        <div v-if="!isNew" class="rule-box">
+          <div class="small muted" style="margin-bottom: 6px">自動歸類關鍵字（輸入備註或通知含此字詞時自動選中）</div>
+          <div class="rule-row">
+            <input v-model="newKeyword" placeholder="例如：星巴克、Uber" maxlength="30" @keydown.enter.prevent="addRuleKeyword" />
+            <button type="button" class="btn ghost" style="flex: none; padding: 6px 12px" @click="addRuleKeyword">加入</button>
+          </div>
+          <div v-if="editRules.length" class="rule-chips">
+            <span v-for="r in editRules" :key="r.keyword" class="chip rule-chip">
+              {{ r.keyword }}
+              <button type="button" class="plain" aria-label="移除" @click="removeRuleKeyword(r.keyword, r.categoryId)">✕</button>
+            </span>
           </div>
         </div>
       </div>
@@ -186,4 +254,20 @@ async function remove() {
 .icon-pick { border: 0; flex: none; font-size: 1.25rem; }
 .sheet-actions { display: flex; gap: 8px; margin-top: 8px; }
 .sheet-actions .btn { flex: 1; }
+.moze-mgr { display: grid; grid-template-columns: 44% 56%; padding: 0; overflow: hidden; height: calc(100vh - 230px); min-height: 360px; }
+.mgr-left { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface-2); min-height: 0; }
+.mgr-right { display: flex; flex-direction: column; min-height: 0; }
+.mgr-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 8px; border-bottom: 1px solid var(--border); }
+.mgr-title { font-weight: 600; font-size: 0.9375rem; text-align: left; }
+.mini-add { border: 0; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font: inherit; font-size: 0.8125rem; font-weight: 600; border-radius: 8px; padding: 4px 8px; }
+.mgr-scroll { flex: 1; overflow-y: auto; padding: 4px; }
+.mgr-item { display: flex; align-items: center; gap: 8px; padding: 7px 6px; border-radius: 10px; cursor: pointer; }
+.mgr-item.on { background: var(--surface); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); }
+.mgr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; }
+.mgr-empty { flex: 1; display: grid; place-items: center; text-align: center; padding: 16px; }
+.rule-box { padding: 10px 12px; border-top: 1px solid var(--border); }
+.rule-row { display: flex; gap: 6px; }
+.rule-row input { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--surface-2); font-size: 1rem; }
+.rule-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rule-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem; }
 </style>

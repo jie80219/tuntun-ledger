@@ -42,6 +42,17 @@ import TopBar from '../components/TopBar.vue'
     </section>
 
     <section class="card">
+      <h3>📲 iOS 捷徑快速記帳（LINE 通知）</h3>
+      <p>iOS 系統不允許背景攔截 LINE 通知，建議用「複製通知文字」或「截圖」搭配 iPhone <b>動作按鈕 / 背面輕點</b> 一鍵記帳：</p>
+      <ul>
+        <li>在 iOS「捷徑」App 新增捷徑：<b>取得剪貼簿</b>（或從照片擷取文字）→ <b>URL 編碼</b> → <b>打開 URL</b>。</li>
+        <li>網址填：<code>你的網址/#/add?text=[URL 編碼後的文字]</code>。</li>
+        <li>也能直接帶參數：<code>/#/add?amount=165&amp;account=國泰&amp;note=星巴克</code>。</li>
+        <li>或在「記一筆」右上角點<b>貼上通知</b>，自動辨識金額、銀行／卡片與分類。</li>
+      </ul>
+    </section>
+
+    <section class="card">
       <h3>⌨️ 小技巧</h3>
       <ul>
         <li>金額鍵盤可以直接算：120+85×2。</li>

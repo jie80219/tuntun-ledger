@@ -4,8 +4,10 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { db } from '../db/schema'
 import { plain } from '../db/factory'
-import type { Category, Transaction, TxKind } from '../db/types'
+import type { Category, MerchantRule, Transaction, TxKind } from '../db/types'
 import { confirmTx, deleteTx, reorder, saveCategory, saveTx } from '../db/repo'
+import { getRules } from '../io/rules'
+import { matchAccountByText, matchRuleCategory, parseNotifyText } from '../io/notifyParser'
 import { useBook } from '../composables/useBook'
 import { useUi } from '../stores/ui'
 import { evaluate } from '../domain/calc'
@@ -34,6 +36,12 @@ watch(expr, () => nextTick(() => valueEl.value && (valueEl.value.scrollLeft = va
 const inputCurrency = ref('TWD')
 const parentId = ref<string>()
 const categoryId = ref<string>()
+const manualCategory = ref(false)
+const rules = ref<MerchantRule[]>([])
+const autoMatched = ref(false)
+const showPaste = ref(false)
+const pasteText = ref('')
+const notifyBanner = ref('')
 const accountId = ref('')
 const toAccountId = ref('')
 // 轉帳是否顯示在首頁明細；新增時沿用上次選擇，編輯時照原本那筆
@@ -68,7 +76,6 @@ const converted = computed(() =>
 const topCats = computed(() =>
   categories.value.filter((c) => c.kind === (kind.value === 'income' ? 'income' : 'expense') && !c.parentId && !c.hidden),
 )
-const subCats = computed(() => (parentId.value ? categories.value.filter((c) => c.parentId === parentId.value && !c.hidden) : []))
 const recentCats = ref<string[]>([])
 const recentShown = computed(() =>
   recentCats.value.filter((i) => categoryMap.value.get(i)?.kind === kind.value && !categoryMap.value.get(i)?.hidden).slice(0, 5),
@@ -76,8 +83,63 @@ const recentShown = computed(() =>
 
 function pickTop(id: string) {
   if (editing.value) return router.push(`/settings/categories?edit=${id}`)
+  manualCategory.value = true
+  autoMatched.value = false
   parentId.value = id
   categoryId.value = id
+}
+
+function pickSub(id: string) {
+  manualCategory.value = true
+  autoMatched.value = false
+  categoryId.value = categoryId.value === id ? parentId.value : id
+}
+
+function pickRecent(id: string) {
+  manualCategory.value = true
+  autoMatched.value = false
+  categoryId.value = id
+  parentId.value = categoryMap.value.get(id)?.parentId ?? id
+}
+
+function applyNotifyText(raw: string) {
+  const parsed = parseNotifyText(raw, accounts.value, rules.value, categories.value)
+  kind.value = parsed.kind
+  if (parsed.amount !== undefined) expr.value = String(parsed.amount)
+  if (parsed.date) date.value = parsed.date
+  if (parsed.accountId) {
+    accountId.value = parsed.accountId
+    const acc = accountMap.value.get(parsed.accountId)
+    if (acc) inputCurrency.value = acc.currency
+  }
+  if (parsed.note) note.value = parsed.note
+  if (parsed.categoryId) {
+    const c = categoryMap.value.get(parsed.categoryId)
+    categoryId.value = parsed.categoryId
+    parentId.value = c?.parentId ?? parsed.categoryId
+    autoMatched.value = true
+  }
+  notifyBanner.value = '已從通知文字帶入，請確認金額與分類'
+}
+
+async function pasteFromClipboard() {
+  try {
+    const txt = await navigator.clipboard?.readText()
+    if (txt?.trim()) {
+      applyNotifyText(txt)
+      return
+    }
+  } catch {
+    // 權限被拒或瀏覽器不支援時改開手動貼上視窗
+  }
+  pasteText.value = ''
+  showPaste.value = true
+}
+
+function submitPaste() {
+  if (!pasteText.value.trim()) return ui.notify('請貼上通知文字')
+  applyNotifyText(pasteText.value)
+  showPaste.value = false
 }
 
 // 長按分類進入編輯模式（像 iPhone 主畫面）：圖示抖動、拖曳排序、點 − 隱藏、點圖示編輯
@@ -144,15 +206,33 @@ watch([expr, rate, crossTransfer], () => {
   }
 })
 
+const activeParent = computed(() => parentId.value || topCats.value[0]?.id)
+const activeSubCats = computed(() => (activeParent.value ? categories.value.filter((c) => c.parentId === activeParent.value && !c.hidden) : []))
+
 let hydrating = true
 watch(kind, (k, old) => {
   if (!hydrating && old && k !== old) {
     parentId.value = undefined
     categoryId.value = undefined
+    manualCategory.value = false
+    autoMatched.value = false
+  }
+})
+
+// 麻布風格：輸入備註／商家時自動依關鍵字套用分類
+watch(note, (val) => {
+  if (hydrating || existing.value || manualCategory.value || kind.value === 'transfer') return
+  const matched = matchRuleCategory(val, rules.value, categories.value, kind.value)
+  if (matched) {
+    const c = categoryMap.value.get(matched)
+    categoryId.value = matched
+    parentId.value = c?.parentId ?? matched
+    autoMatched.value = true
   }
 })
 
 onMounted(async () => {
+  rules.value = await getRules(ui.bookId)
   const bookTxs = await db.transactions.where('bookId').equals(ui.bookId).reverse().sortBy('createdAt')
   const counts = new Map<string, number>()
   for (const t of bookTxs.slice(0, 80)) if (t.categoryId) counts.set(t.categoryId, (counts.get(t.categoryId) ?? 0) + 1)
@@ -192,6 +272,41 @@ onMounted(async () => {
     const acc = (last && accountMap.value.get(last.accountId)) || (await db.accounts.where('bookId').equals(ui.bookId).first())
     accountId.value = (route.query.account as string) || acc?.id || ''
     inputCurrency.value = (await db.accounts.get(accountId.value))?.currency ?? 'TWD'
+
+    // iOS 捷徑 / URL 參數快速帶入
+    if (route.query.text) {
+      applyNotifyText(String(route.query.text))
+    } else {
+      if (route.query.amount) expr.value = String(route.query.amount)
+      if (route.query.date) date.value = String(route.query.date)
+      if (route.query.note) note.value = String(route.query.note)
+      if (route.query.account) {
+        const qAcc = String(route.query.account)
+        const hit = accountMap.value.get(qAcc) ?? matchAccountByText(qAcc, accounts.value)
+        if (hit) {
+          accountId.value = hit.id
+          inputCurrency.value = hit.currency
+        }
+      }
+      if (route.query.category) {
+        const qCat = String(route.query.category).toLowerCase()
+        const hit =
+          categoryMap.value.get(String(route.query.category)) ??
+          categories.value.find((c) => !c.hidden && c.name.toLowerCase() === qCat)
+        if (hit) {
+          categoryId.value = hit.id
+          parentId.value = hit.parentId ?? hit.id
+        }
+      } else if (note.value && kind.value !== 'transfer') {
+        const matched = matchRuleCategory(note.value, rules.value, categories.value, kind.value)
+        if (matched) {
+          const c = categoryMap.value.get(matched)
+          categoryId.value = matched
+          parentId.value = c?.parentId ?? matched
+          autoMatched.value = true
+        }
+      }
+    }
   }
   loadRate()
   await nextTick()
@@ -278,8 +393,15 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
 <template>
   <main class="page no-nav editor">
     <TopBar :title="title" back>
+      <button v-if="!existing" type="button" class="text-btn" @click="pasteFromClipboard">貼上通知</button>
       <RouterLink v-if="existing" :to="`/add?copy=${existing.id}`" class="icon-btn" aria-label="複製">⧉</RouterLink>
     </TopBar>
+
+    <div v-if="notifyBanner" class="banner" style="margin-bottom: 8px">
+      <span>📲</span>
+      <span class="grow small">{{ notifyBanner }}</span>
+      <button type="button" class="plain small muted" @click="notifyBanner = ''">✕</button>
+    </div>
 
     <div v-if="existing?.status === 'pending'" class="card pending-card">
       <div><span class="badge pending">待確認</span> {{ existing.pendingReason }}</div>
@@ -317,16 +439,23 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
     </div>
 
     <template v-if="kind !== 'transfer'">
-      <template v-if="recentShown.length && !existing && !editing">
-        <div class="small muted recent-label">最近使用</div>
-        <div class="cat-grid recent">
-          <button v-for="id in recentShown" :key="id" class="cat" :class="{ on: categoryId === id }" @click="categoryId = id; parentId = categoryMap.get(id)?.parentId ?? id">
-            <CatIcon :icon="categoryMap.get(id)?.icon" :color="categoryMap.get(id)?.color" :size="46" />
+      <div v-if="(recentShown.length && !existing && !editing) || autoMatched" class="cat-top-bar">
+        <div v-if="recentShown.length && !existing && !editing" class="recent-strip">
+          <button
+            v-for="id in recentShown"
+            :key="id"
+            type="button"
+            class="chip recent-chip"
+            :class="{ on: categoryId === id }"
+            @click="pickRecent(id)"
+          >
+            <CatIcon :icon="categoryMap.get(id)?.icon" :color="categoryMap.get(id)?.color" :size="20" />
             <span>{{ categoryMap.get(id)?.name }}</span>
           </button>
         </div>
-        <div class="small muted recent-label">全部分類</div>
-      </template>
+        <span v-if="autoMatched" class="badge auto-badge">⚡ 自動歸類</span>
+      </div>
+
       <div v-if="editing" class="edit-bar">
         <span class="small muted">拖曳排序 · 點圖示編輯 · 點 − 隱藏</span>
         <button type="button" class="done" @click="editing = false">完成</button>
@@ -346,28 +475,50 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
           </RouterLink>
         </template>
       </VueDraggable>
-      <div v-else class="cat-grid">
-        <button
-          v-for="c in topCats"
-          :key="c.id"
-          class="cat"
-          :class="{ on: parentId === c.id }"
-          @click="pickTop(c.id)"
-          @pointerdown="pressStart"
-          @pointermove="pressMove"
-          @pointerup="pressEnd"
-          @pointercancel="pressEnd"
-          @pointerleave="pressEnd"
-          @contextmenu.prevent
-        >
-          <CatIcon :icon="c.icon" :color="c.color" :size="46" />
-          <span>{{ c.name }}</span>
-        </button>
-      </div>
-      <div v-if="subCats.length && !editing" class="chips subs">
-        <button v-for="c in subCats" :key="c.id" class="chip" :class="{ on: categoryId === c.id }" @click="categoryId = categoryId === c.id ? parentId : c.id">
-          <CatIcon :icon="c.icon" :color="c.color" :size="24" /> {{ c.name }}
-        </button>
+
+      <!-- MOZE 雙欄連動分類選擇器 -->
+      <div v-else class="moze-cats card">
+        <div class="moze-left">
+          <button
+            v-for="c in topCats"
+            :key="c.id"
+            type="button"
+            class="moze-top"
+            :class="{ on: activeParent === c.id, picked: categoryId === c.id }"
+            @click="pickTop(c.id)"
+            @pointerdown="pressStart"
+            @pointermove="pressMove"
+            @pointerup="pressEnd"
+            @pointercancel="pressEnd"
+            @pointerleave="pressEnd"
+            @contextmenu.prevent
+          >
+            <CatIcon :icon="c.icon" :color="c.color" :size="28" />
+            <span class="moze-name">{{ c.name }}</span>
+          </button>
+        </div>
+        <div class="moze-right">
+          <div class="moze-right-head">
+            <span class="small muted">{{ categoryMap.get(activeParent ?? '')?.name ?? '分類' }}</span>
+            <RouterLink to="/settings/categories" class="small manage-link">管理 ›</RouterLink>
+          </div>
+          <div v-if="activeSubCats.length" class="moze-subgrid">
+            <button
+              v-for="c in activeSubCats"
+              :key="c.id"
+              type="button"
+              class="moze-sub"
+              :class="{ on: categoryId === c.id }"
+              @click="pickSub(c.id)"
+            >
+              <CatIcon :icon="c.icon" :color="c.color" :size="30" />
+              <span>{{ c.name }}</span>
+            </button>
+          </div>
+          <div v-else class="moze-empty small muted">
+            無子分類，點左側即可選用此大類
+          </div>
+        </div>
       </div>
     </template>
 
@@ -424,6 +575,12 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
         </button>
       </div>
     </Sheet>
+
+    <Sheet v-if="showPaste" title="貼上銀行／LINE 通知" @close="showPaste = false">
+      <p class="help" style="margin: 0 4px 10px">貼上刷卡、轉帳或 LINE Pay 通知文字，自動解析金額、帳戶與商家。</p>
+      <textarea v-model="pasteText" class="paste-box" rows="4" placeholder="例如：國泰世華卡號末四碼1234於星巴克消費NT$165" />
+      <button class="btn block" style="margin-top: 10px" @click="submitPaste">解析並帶入</button>
+    </Sheet>
   </main>
 </template>
 
@@ -463,6 +620,29 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
 .chip .cat-icon { vertical-align: -0.3em; border-radius: 6px; }
 .cat.on { font-weight: 600; }
 .subs { margin-bottom: 12px; }
+.text-btn { margin-left: auto; border: 0; background: transparent; color: var(--accent); font: inherit; font-weight: 600; padding: 6px 8px; }
+.plain { border: 0; background: transparent; padding: 0; color: inherit; font: inherit; }
+.cat-top-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.recent-strip { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 2px 0; }
+.recent-strip::-webkit-scrollbar { display: none; }
+.recent-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 6px; font-size: 0.8125rem; flex: none; }
+.recent-chip.on { background: var(--accent); color: #fff; }
+.auto-badge { flex: none; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
+.moze-cats { display: grid; grid-template-columns: 40% 60%; padding: 0; overflow: hidden; height: 214px; margin-bottom: 10px; }
+.moze-left { overflow-y: auto; border-right: 1px solid var(--border); background: var(--surface-2); padding: 4px; display: flex; flex-direction: column; gap: 2px; }
+.moze-top { border: 0; background: transparent; color: inherit; font: inherit; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 10px; text-align: left; width: 100%; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.moze-top.on { background: var(--surface); font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); }
+.moze-top.picked { color: var(--accent); }
+.moze-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; }
+.moze-right { overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; }
+.moze-right-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.manage-link { color: var(--accent); text-decoration: none; font-weight: 600; }
+.moze-subgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 4px; }
+.moze-sub { border: 0; background: transparent; color: inherit; font: inherit; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; border-radius: 10px; font-size: 0.75rem; }
+.moze-sub.on { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.moze-sub.on .cat-icon { box-shadow: 0 0 0 2px var(--accent); }
+.moze-empty { flex: 1; display: grid; place-items: center; text-align: center; padding: 12px; }
+.paste-box { width: 100%; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); color: inherit; font: inherit; font-size: 1rem; padding: 10px 12px; resize: vertical; }
 .actions { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .pad-wrap {
   position: fixed;

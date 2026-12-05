@@ -16,7 +16,7 @@ import CatIcon from '../components/CatIcon.vue'
 const props = defineProps<{ id: string }>()
 const ui = useUi()
 const router = useRouter()
-const { accountMap, categoryMap, allTxs, balanceMap } = useBalances()
+const { accountMap, categoryMap, accounts, allTxs, balanceMap } = useBalances()
 
 const account = computed(() => accountMap.value.get(props.id))
 const balance = computed(() => balanceMap.value.get(props.id) ?? 0)
@@ -59,23 +59,88 @@ const cycleSpend = computed(() =>
   listTxs.value.reduce((s, x) => s + (x.accountId === props.id && x.kind === 'expense' ? x.amount : 0), 0),
 )
 
-// 餘額調整
+// 餘額調整（信用卡直接輸入正數欠款）
 const showAdjust = ref(false)
 const target = ref('')
 function openAdjust() {
-  target.value = String(toMajor(balance.value, cur.value))
+  const val = account.value?.credit ? Math.max(0, -balance.value) : balance.value
+  target.value = String(toMajor(val, cur.value))
   showAdjust.value = true
 }
 async function adjust() {
   const raw = target.value.trim()
   const neg = raw.startsWith('-')
-  const want = toMinor(evaluate(raw.replace(/^-/, '')), cur.value) * (neg ? -1 : 1)
+  const amt = toMinor(evaluate(raw.replace(/^-/, '')), cur.value)
+  const want = account.value?.credit ? -Math.abs(amt) : amt * (neg ? -1 : 1)
   const diff = want - balance.value
   if (diff) {
-    await saveTx({ bookId: account.value!.bookId, kind: 'adjust', date: today(), amount: diff, accountId: props.id, note: '餘額調整', hideInList: ui.adjustInList ? undefined : true })
-    ui.notify('已調整餘額')
+    await saveTx({
+      bookId: account.value!.bookId,
+      kind: 'adjust',
+      date: today(),
+      amount: diff,
+      accountId: props.id,
+      note: account.value?.credit ? '欠款校正' : '餘額調整',
+      hideInList: ui.adjustInList ? undefined : true,
+    })
+    ui.notify(account.value?.credit ? '已校正欠款' : '已調整餘額')
   }
   showAdjust.value = false
+}
+
+// 信用卡帳單對帳並繳款
+const showReconcile = ref(false)
+const billExpr = ref('')
+const payFromId = ref('')
+const payDate = ref(today())
+const payAccounts = computed(() =>
+  accounts.value.filter((a) => !a.archived && a.id !== props.id && a.type !== 'credit' && a.currency === cur.value),
+)
+const appDueBase = computed(() => {
+  if (!summary.value) return 0
+  return summary.value.billedUnpaid > 0 ? summary.value.billedUnpaid : Math.max(0, -balance.value)
+})
+const billMinor = computed(() => Math.max(0, toMinor(evaluate(billExpr.value || '0'), cur.value)))
+const billDiff = computed(() => billMinor.value - appDueBase.value)
+
+function openReconcile() {
+  billExpr.value = String(toMajor(appDueBase.value, cur.value))
+  payFromId.value = account.value?.credit?.payFromAccountId || payAccounts.value[0]?.id || ''
+  payDate.value = today()
+  showReconcile.value = true
+}
+
+async function reconcileAndPay() {
+  if (!account.value) return
+  if (billMinor.value > 0 && !payFromId.value) return ui.notify('請選擇扣款帳戶')
+  if (billDiff.value !== 0) {
+    await saveTx({
+      bookId: account.value.bookId,
+      kind: 'adjust',
+      date: payDate.value,
+      amount: -billDiff.value,
+      accountId: props.id,
+      note: '帳單對帳調整',
+      hideInList: ui.adjustInList ? undefined : true,
+    })
+  }
+  if (billMinor.value > 0 && payFromId.value) {
+    await saveTx({
+      bookId: account.value.bookId,
+      kind: 'transfer',
+      date: payDate.value,
+      amount: billMinor.value,
+      accountId: payFromId.value,
+      toAccountId: props.id,
+      note: `${account.value.name} 帳單繳款`,
+    })
+  }
+  showReconcile.value = false
+  ui.notify(
+    billMinor.value > 0
+      ? `已對帳並從「${accountMap.value.get(payFromId.value)?.name ?? ''}」扣款 ${formatMoney(billMinor.value, cur.value)}`
+      : '已完成帳單對帳',
+  )
 }
 const lbl = (d: string) => d.slice(5).replace('-', '/')
 </script>
@@ -116,9 +181,9 @@ const lbl = (d: string) => d.slice(5).replace('-', '/')
     </template>
 
     <div class="btns">
-      <RouterLink v-if="account.credit" :to="`/add?kind=transfer&account=${account.credit.payFromAccountId ?? ''}`" class="btn ghost">手動繳款</RouterLink>
+      <button v-if="account.credit" class="btn" @click="openReconcile">帳單對帳／繳款</button>
       <RouterLink :to="`/add?account=${id}`" class="btn ghost">記一筆</RouterLink>
-      <button class="btn ghost" @click="openAdjust">調整餘額</button>
+      <button class="btn ghost" @click="openAdjust">{{ account.credit ? '校正欠款' : '校正餘額' }}</button>
     </div>
 
     <div class="nav-row">
@@ -144,13 +209,47 @@ const lbl = (d: string) => d.slice(5).replace('-', '/')
     <TxList v-if="listTxs.length" :txs="listTxs" :accounts="accountMap" :categories="categoryMap" />
     <div v-else class="empty">這段期間沒有交易</div>
 
-    <Sheet v-if="showAdjust" title="調整餘額" @close="showAdjust = false">
-      <p class="help" style="margin: 0 4px 12px">輸入實際餘額，差額會記成一筆「餘額調整」。{{ account.credit ? '信用卡欠款請輸入負數。' : '' }}</p>
+    <Sheet v-if="showAdjust" :title="account.credit ? '校正目前欠款' : '校正實際餘額'" @close="showAdjust = false">
+      <p class="help" style="margin: 0 4px 12px">
+        {{ account.credit ? '直接輸入目前實際欠款（正數即可），差額會自動記成一筆調整。' : '輸入銀行／手邊的實際餘額，差額會記成一筆「餘額調整」。' }}
+      </p>
       <div class="list">
-        <div class="field"><label>實際餘額</label><input v-model="target" inputmode="decimal" /><span class="hint">{{ cur }}</span></div>
+        <div class="field">
+          <label>{{ account.credit ? '實際欠款' : '實際餘額' }}</label>
+          <input v-model="target" inputmode="decimal" />
+          <span class="hint">{{ cur }}</span>
+        </div>
         <label class="field"><span class="label">顯示在明細</span><span class="grow" /><input type="checkbox" :checked="ui.adjustInList" @change="ui.setInList('adjust', ($event.target as HTMLInputElement).checked)" /></label>
       </div>
       <button class="btn block" @click="adjust">確定</button>
+    </Sheet>
+
+    <Sheet v-if="showReconcile && account.credit" title="帳單對帳／繳款" @close="showReconcile = false">
+      <p class="help" style="margin: 0 4px 12px">
+        輸入銀行本期實際帳單金額，App 會自動補齊與手記之間的差額（如漏記、分期、手續費或回饋折抵），並從銀行帳戶扣款繳清。
+      </p>
+      <div class="list">
+        <div class="field">
+          <label>實際帳單金額</label>
+          <input v-model="billExpr" inputmode="decimal" placeholder="0" />
+          <span class="hint">{{ cur }}</span>
+        </div>
+        <div class="field">
+          <label>扣款帳戶</label>
+          <select v-model="payFromId">
+            <option value="" disabled>選擇銀行／現金帳戶</option>
+            <option v-for="a in payAccounts" :key="a.id" :value="a.id">{{ a.name }}（{{ a.currency }}）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>繳款日期</label>
+          <input v-model="payDate" type="date" />
+        </div>
+      </div>
+      <p v-if="billDiff !== 0" class="small" style="margin: 8px 4px 12px; color: var(--accent)">
+        App 記錄為 {{ formatMoney(appDueBase, cur) }}，將自動補記 {{ billDiff > 0 ? '+' : '' }}{{ formatMoney(billDiff, cur) }}「帳單對帳調整」。
+      </p>
+      <button class="btn block" @click="reconcileAndPay">確認對帳並扣款</button>
     </Sheet>
   </main>
   <main v-else class="page"><TopBar title="帳戶" back /><div class="empty">找不到帳戶</div></main>
