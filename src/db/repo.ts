@@ -27,20 +27,25 @@ export const deleteTx = (id: string) => db.transactions.delete(id)
 export async function confirmTx(
   id: string,
   actualAmount?: number,
-  opts: { originalDecimals?: number; accountDecimals?: number; sameCurrency?: boolean } = {},
-) {
+  opts: { originalDecimals?: number; accountDecimals?: number; sameCurrency?: boolean; toAmount?: number } = {},
+): Promise<boolean> {
   const tx = await db.transactions.get(id)
-  if (!tx) return
+  if (!tx) return false
+  // 抓不到匯率時會先以 0 元待確認，沒填金額前不能確認
+  const toAmount = opts.toAmount ?? (opts.sameCurrency ? undefined : tx.toAmount)
+  if ((actualAmount ?? tx.amount) <= 0 || toAmount === 0) return false
   const patch: Partial<Transaction> = { status: 'confirmed', pendingReason: undefined, updatedAt: Date.now() }
   if (actualAmount !== undefined) {
     patch.amount = actualAmount
     if (tx.kind === 'transfer' && opts.sameCurrency) patch.toAmount = actualAmount
+    else if (tx.kind === 'transfer' && opts.toAmount !== undefined) patch.toAmount = opts.toAmount
     if (tx.original?.amount && opts.originalDecimals !== undefined && opts.accountDecimals !== undefined) {
       const rate = actualAmount / 10 ** opts.accountDecimals / (tx.original.amount / 10 ** opts.originalDecimals)
       patch.original = { ...tx.original, rate, rateSource: '實際帳單', feeRate: 0 }
     }
   }
   await db.transactions.update(id, patch)
+  return true
 }
 
 // ---- 帳本

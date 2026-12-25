@@ -33,6 +33,9 @@ export const useUi = defineStore('ui', {
     locked: false,
     transferInList: load('cl.transferInList', true),
     adjustInList: load('cl.adjustInList', true),
+    inAppDismissed: load('cl.inAppDismissed', false),
+    installDismissed: load('cl.installDismissed', false),
+    backupSnoozedUntil: load<string | null>('cl.backupSnoozedUntil', null),
   }),
   actions: {
     setBook(id: string) {
@@ -58,6 +61,18 @@ export const useUi = defineStore('ui', {
       if (kind === 'transfer') this.transferInList = v
       else this.adjustInList = v
       save(kind === 'transfer' ? 'cl.transferInList' : 'cl.adjustInList', v)
+    },
+    dismissInApp() {
+      this.inAppDismissed = true
+      save('cl.inAppDismissed', true)
+    },
+    dismissInstall() {
+      this.installDismissed = true
+      save('cl.installDismissed', true)
+    },
+    snoozeBackup(until: string) {
+      this.backupSnoozedUntil = until
+      save('cl.backupSnoozedUntil', until)
     },
     notify(msg: string) {
       this.toast = msg

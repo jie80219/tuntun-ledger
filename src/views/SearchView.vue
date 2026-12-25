@@ -62,8 +62,10 @@ function reset() {
 }
 const pendingCount = computed(() => results.value.filter((t) => t.status === 'pending').length)
 async function confirmAll() {
-  for (const t of results.value) if (t.status === 'pending') await confirmTx(t.id)
-  ui.notify(`已確認 ${pendingCount.value} 筆`)
+  let done = 0
+  let skipped = 0
+  for (const t of results.value) if (t.status === 'pending') (await confirmTx(t.id)) ? done++ : skipped++
+  ui.notify(skipped ? `已確認 ${done} 筆，${skipped} 筆沒有金額，請點進去填` : `已確認 ${done} 筆`)
 }
 </script>
 

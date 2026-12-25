@@ -5,6 +5,9 @@ export const BACKUP_APP = 'tuntun-ledger'
 const LEGACY_BACKUP_APPS = ['canned-ledger']
 export const SCHEMA_VERSION = 1
 
+/** 第一版就有的核心表；assets、goals 是後來加的，舊備份沒有也要能還原 */
+const CORE_TABLES: TableName[] = ['books', 'accounts', 'categories', 'transactions']
+
 export interface Backup {
   app: string
   schemaVersion: number
@@ -22,7 +25,7 @@ export async function exportBackup(d: LedgerDB = defaultDb): Promise<Backup> {
 
 export function validateBackup(data: unknown): Backup {
   const b = data as Backup
-  if (!b || (b.app !== BACKUP_APP && !LEGACY_BACKUP_APPS.includes(b.app)) || typeof b.tables !== 'object') throw new Error('不是囤囤帳的備份檔')
+  if (!b || (b.app !== BACKUP_APP && !LEGACY_BACKUP_APPS.includes(b.app)) || !b.tables || typeof b.tables !== 'object') throw new Error('不是囤囤帳的備份檔')
   if (b.schemaVersion > SCHEMA_VERSION) throw new Error('備份檔版本比目前 App 新，請先更新 App')
   return b
 }
@@ -37,6 +40,11 @@ export async function importBackup(
   d: LedgerDB = defaultDb,
 ): Promise<{ written: number }> {
   const b = validateBackup(data)
+  // 覆蓋會先清空資料，檔案不完整就不能動手
+  if (mode === 'overwrite') {
+    const lost = CORE_TABLES.filter((t) => !Array.isArray(b.tables[t]))
+    if (lost.length) throw new Error(`備份檔不完整（缺少 ${lost.join('、')}），沒有更動任何資料`)
+  }
   let written = 0
   await d.transaction('rw', TABLES.map((t) => d.table(t)), async () => {
     for (const t of TABLES) {

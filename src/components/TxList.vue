@@ -66,7 +66,7 @@ async function restore() {
 }
 const leftActs = (t: Transaction): SwipeAction[] => [
   { label: '複製', color: 'var(--accent)', run: () => router.push(`/add?copy=${t.id}`) },
-  ...(t.status === 'pending' ? [{ label: '確認', color: '#5b8db8', run: () => confirmTx(t.id) }] : []),
+  ...(t.status === 'pending' ? [{ label: '確認', color: '#5b8db8', run: async () => void ((await confirmTx(t.id)) || router.push(`/tx/${t.id}`)) }] : []),
 ]
 const rightActs = (t: Transaction): SwipeAction[] => [{ label: '刪除', color: 'var(--expense)', run: () => remove(t) }]
 

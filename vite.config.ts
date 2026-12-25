@@ -37,6 +37,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        globIgnores: ['og.png'], // 只給分享預覽用，不必離線快取
       },
     }),
   ],

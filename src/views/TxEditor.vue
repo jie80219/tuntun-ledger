@@ -320,6 +320,8 @@ const canSave = computed(
     (kind.value !== 'transfer' || (!!toAccountId.value && toAccountId.value !== accountId.value)),
 )
 
+const toMinorOf = (e: string, code: string) => toMinor(Math.max(0, evaluate(e)), code)
+
 async function save(again = false) {
   if (!canSave.value) {
     ui.notify(value.value <= 0 ? '請輸入金額' : kind.value === 'transfer' ? '請選擇不同的轉入帳戶' : '請選擇帳戶')
@@ -340,11 +342,13 @@ async function save(again = false) {
     toAmount: undefined,
     original: undefined,
   }
+  // 沒填的話會變成一邊扣款、另一邊入帳 0 元
+  if (crossTransfer.value && !toMinorOf(toExpr.value, toAccount.value!.currency)) return ui.notify('請輸入轉入金額')
   if (isForeign.value) {
     const override = overrideExpr.value ? toMinor(Math.max(0, evaluate(overrideExpr.value)), accCur.value) : null
     const amount = override ?? converted.value
-    if (amount === null) {
-      ui.notify('取不到匯率，請填入實際入帳金額')
+    if (!amount) {
+      ui.notify(override === 0 ? '實際入帳金額要大於 0' : '取不到匯率，請填入實際入帳金額')
       return
     }
     tx.amount = amount
@@ -357,7 +361,7 @@ async function save(again = false) {
       feeRate: override ? 0 : feeRate.value,
     }
   }
-  if (crossTransfer.value) tx.toAmount = toMinor(Math.max(0, evaluate(toExpr.value)), toAccount.value!.currency)
+  if (crossTransfer.value) tx.toAmount = toMinorOf(toExpr.value, toAccount.value!.currency)
   await saveTx(tx)
   ui.notify(existing.value ? '已更新' : '已記一筆')
   if (again) {
@@ -374,15 +378,24 @@ async function remove() {
   router.back()
 }
 
+// 以已存的交易為準，不受表單上還沒儲存的帳戶變更影響
+const pendingToCurrency = computed(() => {
+  const tx = existing.value
+  const to = tx?.toAccountId ? accountMap.value.get(tx.toAccountId) : undefined
+  return to && to.currency !== accountMap.value.get(tx!.accountId)?.currency ? to.currency : null
+})
+
 async function confirmPending() {
   const tx = existing.value!
   const acc = accountMap.value.get(tx.accountId)!
-  const actual = toMinor(Math.max(0, evaluate(actualExpr.value)), acc.currency)
-  await confirmTx(tx.id, actual, {
+  const actual = toMinorOf(actualExpr.value, acc.currency)
+  const ok = await confirmTx(tx.id, actual, {
+    toAmount: pendingToCurrency.value ? toMinorOf(toExpr.value, pendingToCurrency.value) : undefined,
     originalDecimals: tx.original ? cinfo(tx.original.currency).decimals : undefined,
     accountDecimals: cinfo(acc.currency).decimals,
-    sameCurrency: !tx.toAccountId || accountMap.value.get(tx.toAccountId)?.currency === acc.currency,
+    sameCurrency: !pendingToCurrency.value,
   })
+  if (!ok) return ui.notify(actual ? '請輸入轉入金額' : '金額要大於 0')
   ui.notify('已確認')
   router.back()
 }
@@ -409,8 +422,12 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
         原幣 {{ formatMoney(existing.original.amount, existing.original.currency) }} · 估算匯率 {{ existing.original.rate.toFixed(4) }}
         <template v-if="existing.original.feeRate"> · 含手續費 {{ (existing.original.feeRate * 100).toFixed(1) }}%</template>
       </div>
+      <label v-if="pendingToCurrency" class="confirm-row">
+        <span class="small">轉入金額（{{ pendingToCurrency }}）</span>
+        <input v-model="toExpr" inputmode="decimal" class="actual" />
+      </label>
       <div class="confirm-row">
-        <label class="small">實際{{ existing.kind === 'transfer' ? '扣款' : '入帳' }}金額（{{ accCur }}）</label>
+        <label class="small">實際{{ existing.kind === 'transfer' ? '扣款' : '入帳' }}金額（{{ accountMap.get(existing.accountId)?.currency }}）</label>
         <input v-model="actualExpr" inputmode="decimal" class="actual" />
         <button class="btn" @click="confirmPending">確認</button>
       </div>

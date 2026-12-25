@@ -49,6 +49,15 @@ describe('備份', () => {
     expect((await db.accounts.get('bank'))!.name).toBe('新名字')
     expect(await db.accounts.count()).toBe(2)
   })
+  it('覆蓋還原：缺核心表就拒絕且不動資料，舊備份缺新表可以還原', async () => {
+    const db = freshDb()
+    await db.accounts.add(account({ id: 'bank' }))
+    const file = (tables: object) => ({ app: 'tuntun-ledger', schemaVersion: 1, exportedAt: '', tables })
+    await expect(importBackup(file({ accounts: [] }), 'overwrite', db)).rejects.toThrow('transactions')
+    expect(await db.accounts.count()).toBe(1)
+    await importBackup(file({ books: [], accounts: [account({ id: 'old' })], categories: [], transactions: [] }), 'overwrite', db)
+    expect((await db.accounts.toArray()).map((a) => a.id)).toEqual(['old'])
+  })
   it('拒絕非本 App 的檔案', async () => {
     await expect(importBackup({ foo: 1 }, 'merge', freshDb())).rejects.toThrow()
   })

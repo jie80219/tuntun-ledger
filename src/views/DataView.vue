@@ -49,6 +49,12 @@ async function pickBackup(e: Event) {
 async function doImport(mode: 'overwrite' | 'merge') {
   try {
     const { written } = await importBackup(pending.value, mode)
+    // 備份檔產生時還沒寫入這次的備份日期，還原後補上，否則首頁會誤報還沒備份
+    const at = new Date(pending.value!.exportedAt)
+    if (mode === 'overwrite' && !isNaN(+at)) {
+      lastBackup.value = today(at)
+      await setMeta('lastBackupAt', lastBackup.value)
+    }
     const books = await db.books.toArray()
     if (!books.some((b) => b.id === ui.bookId) && books[0]) ui.setBook(books[0].id)
     ui.notify(`已還原 ${written} 筆資料`)

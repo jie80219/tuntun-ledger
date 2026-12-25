@@ -15,6 +15,7 @@ import TxList from '../components/TxList.vue'
 import Sheet from '../components/Sheet.vue'
 import CatIcon from '../components/CatIcon.vue'
 import PetCard from '../components/PetCard.vue'
+import HomeTips from '../components/HomeTips.vue'
 
 const ui = useUi()
 const router = useRouter()
@@ -72,6 +73,9 @@ function shift(n: number) {
   ym.value = shiftYM(ym.value.y, ym.value.m, n)
 }
 
+// 全部帳本都沒有交易才算新使用者；null = 還在讀取
+const txCount = useLive<number | null>(() => db.transactions.count(), null)
+
 const books = useLive<Book[]>(() => db.books.orderBy('sortOrder').toArray(), [])
 const showBooks = ref(false)
 function pickBook(id: string) {
@@ -90,9 +94,19 @@ function pickBook(id: string) {
       <RouterLink to="/search" class="icon-btn" aria-label="搜尋">🔍</RouterLink>
     </header>
 
-    <PetCard />
+    <HomeTips v-if="txCount !== null" :tx-count="txCount" />
 
-    <section class="card summary">
+    <section v-if="txCount === 0" class="card welcome">
+      <div class="hamster">🐹</div>
+      <h2>記下今天的第一筆</h2>
+      <p class="muted">輸入金額、選分類就完成，不用註冊。<br />帳目只存在這台裝置，不會上傳。</p>
+      <RouterLink to="/add" class="btn block">＋ 記第一筆</RouterLink>
+      <RouterLink to="/settings/data" class="small restore">換手機？從備份檔還原 ›</RouterLink>
+    </section>
+
+    <PetCard v-if="txCount" />
+
+    <section v-if="txCount" class="card summary">
       <div class="month">
         <button class="icon-btn" aria-label="上個月" @click="shift(-1)">‹</button>
         <span>{{ ym.y }} 年 {{ ym.m }} 月</span>
@@ -134,7 +148,7 @@ function pickBook(id: string) {
     </div>
 
     <TxList v-if="listed.length" :txs="listed" :accounts="accountMap" :categories="categoryMap" show-day-total />
-    <div v-else class="empty">
+    <div v-else-if="txCount" class="empty">
       <div class="big">🐹</div>
       這個月還沒有記帳<br />點下方 ＋ 記第一筆吧
     </div>
@@ -162,6 +176,12 @@ function pickBook(id: string) {
 .sub-stats b { font-size: 0.9375rem; }
 .budget { display: block; color: inherit; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
 .budget-head { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.welcome { text-align: center; padding: 24px 20px 18px; }
+.welcome .hamster { font-size: 3.25rem; line-height: 1.2; }
+.welcome h2 { margin: 6px 0 4px; font-size: 1.25rem; }
+.welcome p { margin: 0 0 16px; font-size: 0.875rem; }
+.welcome .btn { display: block; font-size: 1.0625rem; }
+.welcome .restore { display: inline-block; padding: 12px 8px 0; }
 .shortcuts { margin: 4px 0 6px; }
 .grow { flex: 1; }
 </style>
