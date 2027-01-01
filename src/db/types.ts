@@ -42,6 +42,7 @@ export interface Account {
   includeInNetWorth: boolean
   sortOrder: number
   archived?: boolean
+  last4?: string // 卡號或帳號末四碼，讓通知分辨同銀行的多個帳戶
   credit?: CreditSettings
   updatedAt: number
 }

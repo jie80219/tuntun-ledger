@@ -1,6 +1,6 @@
 import { diffDays, type DateStr } from './dates'
 
-export type Tip = 'inapp' | 'install-ios' | 'install' | 'backup'
+export type Tip = 'inapp' | 'install-ios' | 'install' | 'backup' | 'auto'
 
 export interface TipContext {
   txCount: number
@@ -13,6 +13,7 @@ export interface TipContext {
   inAppDismissed: boolean
   installDismissed: boolean
   backupSnoozedUntil: DateStr | null
+  autoSetup: '' | 'dismissed' | 'done'
 }
 
 export const BACKUP_MIN_TX = 10
@@ -30,7 +31,9 @@ export function pickTip(c: TipContext): Tip | null {
   }
   const due = !c.lastBackup || diffDays(c.lastBackup, c.today) >= BACKUP_EVERY_DAYS
   const snoozed = !!c.backupSnoozedUntil && c.today < c.backupSnoozedUntil
-  return c.txCount >= BACKUP_MIN_TX && due && !snoozed ? 'backup' : null
+  if (c.txCount >= BACKUP_MIN_TX && due && !snoozed) return 'backup'
+  // 還沒記帳時由歡迎卡片帶入，不重複提示
+  return c.ios && c.standalone && c.txCount > 0 && !c.autoSetup ? 'auto' : null
 }
 
 export function detectPlatform(ua: string, touchPoints = 0) {

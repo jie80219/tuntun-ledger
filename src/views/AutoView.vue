@@ -1,16 +1,8 @@
-<script lang="ts">
-import { ref } from 'vue'
-import type { ImportResult } from '../io/notifyImport'
-
-// 放在元件外：補完一筆返回時，其餘待補的還在
-const todo = ref<ImportResult[]>([])
-const hint = ref('')
-</script>
-
 <script setup lang="ts">
-import { watch } from 'vue'
+import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { importNotification, splitNotifications } from '../io/notifyImport'
+import { addTodo, getTodos, importNotification, removeTodo, splitNotifications, type AutoTodo, type ImportResult } from '../io/notifyImport'
+import { useLive } from '../composables/useLive'
 import { useUi } from '../stores/ui'
 import TopBar from '../components/TopBar.vue'
 
@@ -18,49 +10,46 @@ import TopBar from '../components/TopBar.vue'
 const route = useRoute()
 const router = useRouter()
 const ui = useUi()
+const todos = useLive<AutoTodo[]>(() => getTodos(ui.bookId), [], [() => ui.bookId])
+const busy = ref(false)
 
-function fix(r: ImportResult) {
-  todo.value = todo.value.filter((x) => x !== r)
-  router.push(editLink(r.text))
-}
+const editLink = (t: AutoTodo) => ({ path: '/add', query: { text: t.text, account: t.hint || undefined, todo: t.id } })
 
-const editLink = (text: string) => ({ path: '/add', query: { text, account: hint.value || undefined } })
-
-async function run(text: string, account: string) {
-  hint.value = account
-  todo.value = []
+async function run(text: string, hint: string) {
+  busy.value = true
   const results: ImportResult[] = []
+  const added: AutoTodo[] = []
   for (const t of splitNotifications(text)) {
+    let r: ImportResult
     try {
-      results.push(await importNotification(t, ui.bookId, account))
+      r = await importNotification(t, ui.bookId, hint)
     } catch (e) {
       console.error('[auto]', e)
-      results.push({ status: 'incomplete', message: '記帳失敗，請手動補上', text: t })
+      r = { status: 'incomplete', message: '記帳失敗，請手動補上', text: t }
     }
+    results.push(r)
+    if (r.status === 'incomplete') added.push(await addTodo(ui.bookId, r, hint))
   }
+  busy.value = false
+  // 有通知進來代表已經設定好了
+  if (results.length) ui.setAutoSetup('done')
   if (route.path !== '/auto') return
-  const missing = results.filter((r) => r.status === 'incomplete')
-  if (results.length === 1) {
-    ui.notify(results[0].message)
-    await router.replace('/')
-    // 首頁留在底下，補完儲存才有地方返回
-    if (missing.length) await router.push(editLink(results[0].text))
-    return
-  }
   const saved = results.filter((r) => r.status === 'saved').length
-  ui.notify(results.length ? `已記 ${saved} 筆，略過 ${results.length - saved - missing.length} 筆` : '沒有收到通知文字')
-  if (!missing.length) return router.replace('/')
-  todo.value = missing
-  // 拿掉網址裡的通知，返回這頁時才不會重新匯入
-  return router.replace('/auto')
+  ui.notify(
+    results.length === 1 ? results[0].message
+    : results.length ? [`已記 ${saved} 筆`, results.length - saved - added.length && `略過 ${results.length - saved - added.length} 筆`, added.length && `${added.length} 則待補`].filter(Boolean).join('，')
+    : '沒有收到通知文字',
+  )
+  // 首頁留在底下，補完儲存才有地方返回；也避免返回時重新匯入網址裡的通知
+  await router.replace('/')
+  if (added.length === 1) await router.push(editLink(added[0]))
+  else if (added.length) await router.push('/auto')
 }
 
 watch(
   () => route.fullPath,
   () => {
-    if (route.path !== '/auto') return
-    if (route.query.text) return run(String(route.query.text), String(route.query.account ?? ''))
-    if (!todo.value.length) router.replace('/')
+    if (route.path === '/auto' && route.query.text !== undefined) run(String(route.query.text ?? ''), String(route.query.account ?? ''))
   },
   { immediate: true },
 )
@@ -68,12 +57,22 @@ watch(
 
 <template>
   <main class="page no-nav">
-    <TopBar title="自動記帳" back />
-    <div v-if="!todo.length" class="empty">記帳中…</div>
-    <section v-for="(r, i) in todo" :key="i" class="card">
-      <b>{{ r.message }}</b>
-      <p class="small muted">{{ r.text }}</p>
-      <button class="link" @click="fix(r)">補上這筆</button>
+    <TopBar title="待補的通知" back />
+    <div v-if="busy" class="empty">記帳中…</div>
+    <div v-else-if="!todos.length" class="empty">沒有待補的通知</div>
+    <section v-for="t in todos" v-else :key="t.id" class="card">
+      <b>{{ t.message }}</b>
+      <p class="small muted">{{ t.text }}</p>
+      <div class="acts">
+        <RouterLink class="btn" :to="editLink(t)">補上這筆</RouterLink>
+        <button class="btn ghost" @click="removeTodo(ui.bookId, t.id)">不用記</button>
+      </div>
     </section>
   </main>
 </template>
+
+<style scoped>
+p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 12px; }
+.acts { display: flex; gap: 8px; }
+.acts .btn { flex: 1; text-align: center; text-decoration: none; }
+</style>

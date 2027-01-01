@@ -7,6 +7,7 @@ import { plain } from '../db/factory'
 import type { Category, MerchantRule, Transaction, TxKind } from '../db/types'
 import { confirmTx, deleteTx, reorder, saveCategory, saveTx } from '../db/repo'
 import { getRules } from '../io/rules'
+import { removeTodo } from '../io/notifyImport'
 import { matchAccountByText, matchRuleCategory, parseNotifyText } from '../io/notifyParser'
 import { useBook } from '../composables/useBook'
 import { useUi } from '../stores/ui'
@@ -365,6 +366,7 @@ async function save(again = false) {
   }
   if (crossTransfer.value) tx.toAmount = toMinorOf(toExpr.value, toAccount.value!.currency)
   await saveTx(tx)
+  if (route.query.todo) await removeTodo(ui.bookId, String(route.query.todo))
   ui.notify(existing.value ? '已更新' : '已記一筆')
   if (again) {
     expr.value = ''

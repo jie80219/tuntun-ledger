@@ -16,6 +16,7 @@ import Sheet from '../components/Sheet.vue'
 import CatIcon from '../components/CatIcon.vue'
 import PetCard from '../components/PetCard.vue'
 import HomeTips from '../components/HomeTips.vue'
+import { getTodos } from '../io/notifyImport'
 
 const ui = useUi()
 const router = useRouter()
@@ -38,6 +39,7 @@ const monthTxs = useLive<Transaction[]>(
 const listed = computed(() => monthTxs.value.filter((t) => !t.hideInList))
 const sum = computed(() => totals(monthTxs.value, conv.value))
 
+const todoCount = useLive(async () => (await getTodos(ui.bookId)).length, 0, [bookId])
 const pendingCount = useLive(
   () => db.transactions.where('status').equals('pending').filter((t) => t.bookId === ui.bookId).count(),
   0,
@@ -101,6 +103,7 @@ function pickBook(id: string) {
       <h2>記下今天的第一筆</h2>
       <p class="muted">輸入金額、選分類就完成，不用註冊。<br />帳目只存在這台裝置，不會上傳。</p>
       <RouterLink to="/add" class="btn block">＋ 記第一筆</RouterLink>
+      <RouterLink to="/settings/auto" class="btn ghost block auto-setup">⚡️ 設定通知自動記帳</RouterLink>
       <RouterLink to="/settings/data" class="small restore">換手機？從備份檔還原 ›</RouterLink>
     </section>
 
@@ -141,6 +144,10 @@ function pickBook(id: string) {
       <span>⏳</span><span class="grow">{{ pendingCount }} 筆交易待確認（外幣金額或信用卡扣款）</span><span class="chev">›</span>
     </button>
 
+    <button v-if="todoCount" class="banner pending" @click="router.push('/auto')">
+      <span>📩</span><span class="grow">{{ todoCount }} 則通知缺資料，等你補上</span><span class="chev">›</span>
+    </button>
+
     <div class="chips shortcuts">
       <RouterLink to="/recurring" class="chip">🔁 週期記帳</RouterLink>
       <RouterLink to="/budget" class="chip">🎯 預算</RouterLink>
@@ -167,6 +174,7 @@ function pickBook(id: string) {
 </template>
 
 <style scoped>
+.auto-setup { margin-top: 8px; }
 .book-btn { border: 0; background: var(--surface); border-radius: 99px; padding: 7px 14px; font-weight: 600; box-shadow: var(--shadow); }
 .summary { padding: 8px 18px 16px; }
 .month { display: flex; align-items: center; justify-content: center; gap: 4px; font-weight: 600; margin-bottom: 4px; }

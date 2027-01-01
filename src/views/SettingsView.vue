@@ -77,6 +77,7 @@ const version = __APP_VERSION__
       <RouterLink to="/settings/categories" class="row"><span class="emoji">🗂️</span><span class="grow">分類管理</span><span class="chev">›</span></RouterLink>
       <RouterLink to="/budget" class="row"><span class="emoji">🎯</span><span class="grow">預算</span><span class="chev">›</span></RouterLink>
       <RouterLink to="/recurring" class="row"><span class="emoji">🗓️</span><span class="grow">週期記帳</span><span class="chev">›</span></RouterLink>
+      <RouterLink to="/settings/auto" class="row"><span class="emoji">⚡️</span><span class="grow">通知自動記帳<div class="sub">刷卡、轉帳、扣款、LINE Pay</div></span><span class="chev">›</span></RouterLink>
       <RouterLink to="/settings/rules" class="row"><span class="emoji">🏷️</span><span class="grow">店家自動分類</span><span class="chev">›</span></RouterLink>
       <RouterLink to="/settings/icons" class="row"><span class="emoji">🎨</span><span class="grow">圖示預覽</span><span class="chev">›</span></RouterLink>
       <div v-if="cards.length" class="field">

@@ -23,6 +23,7 @@ export const router = createRouter({
     { path: '/settings/books', component: () => import('../views/BooksView.vue') },
     { path: '/settings/data', component: () => import('../views/DataView.vue') },
     { path: '/settings/rules', component: () => import('../views/RulesView.vue') },
+    { path: '/settings/auto', component: () => import('../views/AutoSetupView.vue') },
     { path: '/settings/icons', component: () => import('../views/IconPreview.vue') },
     { path: '/swipe', component: () => import('../views/SwipeView.vue') },
     { path: '/pet', component: () => import('../views/PetView.vue') },

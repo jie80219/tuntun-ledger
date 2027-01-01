@@ -115,7 +115,9 @@ function openingBalance() {
 
 async function save() {
   if (!a.value.name.trim()) return ui.notify('請輸入帳戶名稱')
-  const acc: Account = { ...plain(a.value), name: a.value.name.trim(), initialBalance: openingBalance() }
+  const last4 = a.value.last4?.trim()
+  if (last4 && !/^\d{4}$/.test(last4)) return ui.notify('末四碼要是 4 位數字')
+  const acc: Account = { ...plain(a.value), name: a.value.name.trim(), last4: last4 || undefined, initialBalance: openingBalance() }
   if (acc.type === 'credit' && acc.credit) {
     acc.credit = {
       ...acc.credit,
@@ -169,6 +171,10 @@ async function unarchive() {
       <div class="field">
         <button class="icon-tap" @click="showIcons = true"><CatIcon :icon="a.icon" :color="a.color" :size="44" /></button>
         <input v-model="a.name" placeholder="帳戶名稱，例如：國泰世華" maxlength="30" />
+      </div>
+      <div v-if="a.type === 'credit' || a.type === 'bank'" class="field">
+        <label>末四碼</label>
+        <input v-model="a.last4" inputmode="numeric" maxlength="4" placeholder="選填，通知自動記帳用" />
       </div>
       <div class="field">
         <label>顏色</label>

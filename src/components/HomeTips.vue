@@ -28,6 +28,7 @@ const tip = computed(() =>
         inAppDismissed: ui.inAppDismissed,
         installDismissed: ui.installDismissed,
         backupSnoozedUntil: ui.backupSnoozedUntil,
+        autoSetup: ui.autoSetup,
       }),
 )
 const showSteps = ref(false)
@@ -69,6 +70,13 @@ const externalUrl = `${location.origin}${location.pathname}?openExternalBrowser=
       <b class="go">去備份</b>
     </RouterLink>
     <button class="x" aria-label="過幾天再提醒" @click="ui.snoozeBackup(addDays(today(), BACKUP_SNOOZE_DAYS))">✕</button>
+  </div>
+
+  <div v-else-if="tip === 'auto'" class="banner">
+    <RouterLink to="/settings/auto" class="tip">
+      <span>⚡️</span><span class="grow">刷卡、轉帳的通知可以自動記帳</span><b class="go">去設定</b>
+    </RouterLink>
+    <button class="x" aria-label="不再提示" @click="ui.setAutoSetup('dismissed')">✕</button>
   </div>
 
   <Sheet v-if="showSteps" title="加到主畫面" @close="showSteps = false">

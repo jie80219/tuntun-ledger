@@ -37,6 +37,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        navigateFallbackDenylist: [/\.shortcut$/], // 捷徑檔要直接下載，不能回傳首頁
         globIgnores: ['og.png'], // 只給分享預覽用，不必離線快取
       },
     }),

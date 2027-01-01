@@ -35,6 +35,8 @@ export const useUi = defineStore('ui', {
     adjustInList: load('cl.adjustInList', true),
     inAppDismissed: load('cl.inAppDismissed', false),
     installDismissed: load('cl.installDismissed', false),
+    // 自動記帳精靈：'' 還沒看過、dismissed 首頁不再提示、done 完成
+    autoSetup: load<'' | 'dismissed' | 'done'>('cl.autoSetup', ''),
     backupSnoozedUntil: load<string | null>('cl.backupSnoozedUntil', null),
   }),
   actions: {
@@ -69,6 +71,10 @@ export const useUi = defineStore('ui', {
     dismissInstall() {
       this.installDismissed = true
       save('cl.installDismissed', true)
+    },
+    setAutoSetup(v: 'dismissed' | 'done') {
+      this.autoSetup = v
+      save('cl.autoSetup', v)
     },
     snoozeBackup(until: string) {
       this.backupSnoozedUntil = until
