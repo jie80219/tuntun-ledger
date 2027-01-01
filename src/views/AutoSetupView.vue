@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useBook } from '../composables/useBook'
 import { useInstall } from '../composables/useInstall'
 import { useUi } from '../stores/ui'
-import { applyPicks, BANK_IDS, findOwn, parseLast4, PAYS } from '../io/autoSetup'
+import { applyPicks, BANK_IDS, findOwn, formatLast4, parseLast4, PAYS } from '../io/autoSetup'
 import { getPayLinks, previewNotification, setPayLinks, type Preview } from '../io/notifyImport'
 import { BANKS } from '../icons'
 import CatIcon from '../components/CatIcon.vue'
@@ -40,6 +40,10 @@ watch(accounts, async (list) => {
 function toggleBank(id: string) {
   if (banks[id]) delete banks[id]
   else banks[id] = { deposit: true, card: false, last4: '' }
+}
+function typeLast4(b: Pick, e: Event) {
+  const el = e.target as HTMLInputElement
+  el.value = b.last4 = formatLast4(el.value)
 }
 function togglePay(name: string) {
   pays.value = pays.value.includes(name) ? pays.value.filter((p) => p !== name) : [...pays.value, name]
@@ -122,10 +126,10 @@ function finish() {
         <div class="field"><label class="grow">信用卡</label><input v-model="b.card" type="checkbox" class="switch" :aria-label="`${BANKS[id].name}信用卡`" /></div>
         <div v-if="b.card" class="field">
           <label>末四碼</label>
-          <input v-model="b.last4" inputmode="numeric" placeholder="多張用逗號分隔" :aria-label="`${BANKS[id].name}信用卡末四碼`" />
+          <input :value="b.last4" inputmode="numeric" placeholder="多張就接著輸入" @input="typeLast4(b, $event)" :aria-label="`${BANKS[id].name}信用卡末四碼`" />
         </div>
       </div>
-      <p class="help">同一家銀行只有一張卡時，末四碼可以不填。沒列出的銀行可以<RouterLink to="/accounts/new">自己新增帳戶</RouterLink>，名稱要包含銀行名。</p>
+      <p class="help">同一家銀行只有一張卡時，末四碼可以不填；有多張就連續輸入，會自動分開。沒列出的銀行可以<RouterLink to="/accounts/new">自己新增帳戶</RouterLink>，名稱要包含銀行名。</p>
       <button class="btn block" @click="applyBanks">下一步</button>
     </template>
 

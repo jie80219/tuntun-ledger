@@ -25,9 +25,14 @@ export interface BankPick {
 export const findOwn = (accounts: Account[], name: string, type: AccountType) =>
   accounts.filter((a) => a.type === type && !a.archived && isSameBank(name, a))
 
-/** 輸入框的末四碼（可用逗號、空白分隔多張）；格式不對回傳 null */
+const digitGroups = (input: string) => input.normalize('NFKC').replace(/\D/g, '').match(/\d{1,4}/g) ?? []
+
+/** iPhone 數字鍵盤沒有逗號，所以連續輸入、每 4 碼自動分隔成一張卡 */
+export const formatLast4 = (input: string) => digitGroups(input).join(', ')
+
+/** 輸入框的末四碼，每 4 碼一張；最後一組不足 4 碼回傳 null */
 export function parseLast4(input: string): string[] | null {
-  const list = input.normalize('NFKC').split(/[\s,、;]+/).filter(Boolean)
+  const list = digitGroups(input)
   return list.every((x) => /^\d{4}$/.test(x)) ? [...new Set(list)] : null
 }
 

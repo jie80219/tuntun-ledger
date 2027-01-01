@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../src/db/schema'
 import { makeTx } from '../src/db/factory'
 import { ensureSeed } from '../src/db/seed'
-import { applyPicks, parseLast4 } from '../src/io/autoSetup'
+import { applyPicks, formatLast4, parseLast4 } from '../src/io/autoSetup'
 
 let book = ''
 const names = async () => (await db.accounts.orderBy('sortOrder').toArray()).map((a) => `${a.type}:${a.name}${a.last4 ? `#${a.last4}` : ''}`)
@@ -34,6 +34,9 @@ describe('自動記帳精靈建立帳戶', () => {
   })
   it('末四碼可以填多張，格式不對會擋下', () => {
     expect(parseLast4('1234, 5678、1234')).toEqual(['1234', '5678'])
+    expect(parseLast4('12345678')).toEqual(['1234', '5678'])
+    expect(formatLast4('12345')).toBe('1234, 5')
+    expect(formatLast4('1234, ')).toBe('1234') // 倒退刪除時分隔符號跟著消失
     expect(parseLast4('')).toEqual([])
     expect(parseLast4('123')).toBeNull()
   })
