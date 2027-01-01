@@ -17,6 +17,7 @@ import CatIcon from '../components/CatIcon.vue'
 import PetCard from '../components/PetCard.vue'
 import HomeTips from '../components/HomeTips.vue'
 import { getTodos } from '../io/notifyImport'
+import { useShare } from '../composables/useShare'
 
 const ui = useUi()
 const router = useRouter()
@@ -38,6 +39,11 @@ const monthTxs = useLive<Transaction[]>(
 )
 const listed = computed(() => monthTxs.value.filter((t) => !t.hideInList))
 const sum = computed(() => totals(monthTxs.value, conv.value))
+
+const { share, conflicts, debts, me, nameOf } = useShare()
+const sharedIds = useLive<string[]>(() => db.shares.toCollection().primaryKeys() as Promise<string[]>, [])
+// 和我有關的優先
+const myDebt = computed(() => debts.value.find((d) => d.from === me.value || d.to === me.value) ?? debts.value[0])
 
 const todoCount = useLive(async () => (await getTodos(ui.bookId)).length, 0, [bookId])
 const pendingCount = useLive(
@@ -90,7 +96,7 @@ function pickBook(id: string) {
   <main class="page">
     <header class="topbar">
       <button class="book-btn" @click="showBooks = true">
-        <CatIcon :icon="book?.icon" :color="book?.color" :size="26" :tint="false" /> {{ book?.name }} <span class="muted small">▾</span>
+        <CatIcon :icon="book?.icon" :color="book?.color" :size="26" :tint="false" /> {{ book?.name }}<span v-if="share" aria-label="共用帳本">👥</span> <span class="muted small">▾</span>
       </button>
       <span style="flex: 1" />
       <RouterLink to="/search" class="icon-btn" aria-label="搜尋">🔍</RouterLink>
@@ -101,7 +107,7 @@ function pickBook(id: string) {
     <section v-if="txCount === 0" class="card welcome">
       <div class="hamster">🐹</div>
       <h2>記下今天的第一筆</h2>
-      <p class="muted">輸入金額、選分類就完成，不用註冊。<br />帳目只存在這台裝置，不會上傳。</p>
+      <p class="muted">輸入金額、選分類就完成，不用註冊。<br />帳目只存在這台裝置。</p>
       <RouterLink to="/add" class="btn block">＋ 記第一筆</RouterLink>
       <RouterLink to="/settings/auto" class="btn ghost block auto-setup">⚡️ 設定通知自動記帳</RouterLink>
       <RouterLink to="/settings/data" class="small restore">換手機？從備份檔還原 ›</RouterLink>
@@ -132,6 +138,16 @@ function pickBook(id: string) {
         </div>
       </RouterLink>
     </section>
+
+    <button v-if="share?.error" class="banner pending" @click="router.push('/share')">
+      <span>⚠️</span><span class="grow">{{ share.error }}</span><span class="chev">›</span>
+    </button>
+    <button v-if="conflicts.length" class="banner pending" @click="router.push('/share')">
+      <span>✌️</span><span class="grow">{{ conflicts.length }} 筆兩個人都改過，選一個版本</span><span class="chev">›</span>
+    </button>
+    <button v-if="share && myDebt" class="banner" @click="router.push('/debts')">
+      <span>🤝</span><span class="grow">{{ nameOf(myDebt.from) }}要給{{ nameOf(myDebt.to) }} <b class="num">{{ formatMoney(myDebt.amount, currency) }}</b></span><span class="chev">›</span>
+    </button>
 
     <button v-if="ui.scheduler" class="banner" @click="ui.scheduler = null">
       <span>🤖</span>
@@ -164,7 +180,7 @@ function pickBook(id: string) {
       <div class="list">
         <button v-for="b in books" :key="b.id" class="row" @click="pickBook(b.id)">
           <CatIcon :icon="b.icon" :color="b.color" :size="38" />
-          <span class="grow">{{ b.name }} <span class="sub">{{ b.currency }}</span></span>
+          <span class="grow">{{ b.name }} <span class="sub">{{ b.currency }}<template v-if="sharedIds.includes(b.id)"> · 👥 共用</template></span></span>
           <span v-if="b.id === bookId">✓</span>
         </button>
       </div>

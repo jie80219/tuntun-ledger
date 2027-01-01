@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import TopBar from '../components/TopBar.vue'
 
+import { syncAvailable } from '../sync/api'
+
 // webapp:// 會打開主畫面版；https:// 會打開 Safari
 const autoUrl = `${location.href.split('#')[0].replace(/^https?:/, 'webapp:')}#/auto`
 </script>
@@ -11,7 +13,7 @@ const autoUrl = `${location.href.split('#')[0].replace(/^https?:/, 'webapp:')}#/
 
     <section class="card">
       <h3>🐹 資料存在哪？</h3>
-      <p>所有資料都存在這個瀏覽器的 IndexedDB，不會上傳到任何伺服器。換來的代價是：<b>清除瀏覽器資料、刪掉主畫面 App 就會遺失</b>。請定期到「設定 → 資料」下載 JSON 備份。</p>
+      <p>個人帳本都存在這個瀏覽器的 IndexedDB，不會上傳到任何伺服器。換來的代價是：<b>清除瀏覽器資料、刪掉主畫面 App 就會遺失</b>。請定期到「設定 → 資料」下載 JSON 備份。</p>
       <p>iPhone 請用 Safari「分享 → 加入主畫面」安裝。沒安裝的話，Safari 可能在 7 天沒開啟後清除網站資料。</p>
       <p><b>Safari 和主畫面版的資料是分開的</b>。已經在 Safari 記過帳的話，先到「設定 → 資料」下載備份，再到主畫面版還原。</p>
     </section>
@@ -43,6 +45,19 @@ const autoUrl = `${location.href.split('#')[0].replace(/^https?:/, 'webapp:')}#/
     <section class="card">
       <h3>🧾 電子發票</h3>
       <p>到財政部電子發票整合服務平台登入，在載具的消費明細匯出 CSV，再到「設定 → 資料」匯入。可以設定「店家 → 分類」規則，下次自動分類；同一張發票只會匯入一次。</p>
+    </section>
+
+    <section v-if="syncAvailable" class="card">
+      <h3>👥 共用記帳</h3>
+      <p>和家人、伴侶記同一本帳。到「設定 → 建立或加入共用帳本」，再把邀請傳給對方。</p>
+      <ul>
+        <li>只有共用帳本會同步，內容先在手機上加密，中繼站看不到帳目；個人帳本不會上傳。</li>
+        <li>iPhone 請把邀請整段複製，在<b>主畫面的囤囤帳</b>貼上加入。</li>
+        <li>通知自動記帳固定記到個人帳本。要給對方看的，打開那筆按「分享」。</li>
+        <li>支出可以均分或自訂金額，首頁會顯示誰要給誰多少。</li>
+        <li>沒有網路也能記，連上後自動同步。兩個人改到同一筆時，會請你選一個版本。</li>
+        <li>JSON 備份不包含共用帳本。請把「共用設定」裡的<b>復原碼</b>存好，換手機時用它拿回來。</li>
+      </ul>
     </section>
 
     <section class="card">

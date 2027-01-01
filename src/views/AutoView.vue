@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { addTodo, getTodos, importNotification, removeTodo, splitNotifications, type AutoTodo, type ImportResult } from '../io/notifyImport'
+import { autoBook } from '../io/autoBook'
 import { useLive } from '../composables/useLive'
 import { useUi } from '../stores/ui'
 import TopBar from '../components/TopBar.vue'
@@ -17,6 +18,9 @@ const editLink = (t: AutoTodo) => ({ path: '/add', query: { text: t.text, accoun
 
 async function run(text: string, hint: string) {
   busy.value = true
+  // 固定記到個人帳本，不管現在停在哪一本
+  const target = await autoBook(ui)
+  if (target !== ui.bookId) ui.setBook(target)
   const results: ImportResult[] = []
   const added: AutoTodo[] = []
   for (const t of splitNotifications(text)) {

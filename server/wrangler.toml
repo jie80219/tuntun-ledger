@@ -1,0 +1,16 @@
+name = "tuntun-sync"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = false
+
+[vars]
+ALLOWED_ORIGINS = "https://jie80219.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tuntun-sync"
+database_id = "local"
+migrations_dir = "migrations"

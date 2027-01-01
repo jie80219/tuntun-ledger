@@ -13,5 +13,5 @@
     "noEmit": true,
     "types": ["vite/client", "vite-plugin-pwa/client"]
   },
-  "include": ["src/**/*.ts", "src/**/*.vue", "tests/**/*.ts"]
+  "include": ["server/src/**/*.ts", "src/**/*.ts", "src/**/*.vue", "tests/**/*.ts"]
 }

@@ -4,12 +4,16 @@ import { VueDraggable } from 'vue-draggable-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { db } from '../db/schema'
 import { plain } from '../db/factory'
-import type { Category, MerchantRule, Transaction, TxKind } from '../db/types'
-import { confirmTx, deleteTx, reorder, saveCategory, saveTx } from '../db/repo'
+import type { Book, Category, MerchantRule, Split, Transaction, TxKind } from '../db/types'
+import { changedSince, confirmTx, deleteTx, reorder, saveCategory, saveEdit, saveTx } from '../db/repo'
 import { getRules } from '../io/rules'
 import { removeTodo } from '../io/notifyImport'
 import { matchAccountByText, matchRuleCategory, parseNotifyText } from '../io/notifyParser'
 import { useBook } from '../composables/useBook'
+import { useLive } from '../composables/useLive'
+import { useShare } from '../composables/useShare'
+import { shareTx } from '../sync/share'
+import { equalShares, isEqualSplit, resizeSplit } from '../domain/debts'
 import { useUi } from '../stores/ui'
 import { evaluate } from '../domain/calc'
 import { today } from '../domain/dates'
@@ -17,6 +21,7 @@ import { CURRENCIES, convert, currency as cinfo, formatMoney, toMajor, toMinor }
 import { getRate, type RateResult } from '../domain/fx'
 import Keypad from '../components/Keypad.vue'
 import Sheet from '../components/Sheet.vue'
+import SplitSheet from '../components/SplitSheet.vue'
 import TopBar from '../components/TopBar.vue'
 import CatIcon from '../components/CatIcon.vue'
 import { iconText } from '../icons'
@@ -25,7 +30,8 @@ const props = defineProps<{ id?: string }>()
 const ui = useUi()
 const route = useRoute()
 const router = useRouter()
-const { accounts, categories, categoryMap, accountMap } = useBook()
+const { accounts, categories, categoryMap, accountMap, currency: bookCurrency } = useBook()
+const { share, active, me, nameOf } = useShare()
 
 const existing = ref<Transaction>()
 const kind = ref<Exclude<TxKind, 'adjust'>>('expense')
@@ -73,6 +79,49 @@ const minor = computed(() => toMinor(value.value, inputCurrency.value))
 const converted = computed(() =>
   isForeign.value && rate.value ? convert(minor.value, inputCurrency.value, accCur.value, rate.value.rate, feeRate.value) : null,
 )
+
+// ---- 共用帳本的拆帳：沒特別設定時由我付、大家均分；金額改變時跟著調整
+const splitSet = ref<{ amount: number; split?: Split } | null>(null)
+const showSplit = ref(false)
+const finalAmount = computed(() => {
+  if (!isForeign.value) return minor.value
+  return overrideExpr.value ? toMinor(Math.max(0, evaluate(overrideExpr.value)), accCur.value) : converted.value ?? 0
+})
+const canSplit = computed(() => !!share.value && kind.value === 'expense' && accCur.value === bookCurrency.value && (active.value.length > 1 || !!splitSet.value?.split))
+const split = computed<Split | undefined>(() => {
+  if (!canSplit.value || !finalAmount.value) return undefined
+  const s = splitSet.value
+  if (s) return s.split && resizeSplit(s.amount, finalAmount.value, s.split)
+  if (existing.value || ui.noSplit.includes(ui.bookId)) return undefined
+  return { payerId: me.value!, shares: equalShares(finalAmount.value, active.value.map((m) => m.id), me.value) }
+})
+const splitText = computed(() => {
+  const s = split.value
+  if (!finalAmount.value) return '先輸入金額'
+  if (!s) return '不拆帳'
+  return `${nameOf(s.payerId)}付，${isEqualSplit(finalAmount.value, s) ? `${s.shares.length} 人均分` : '自訂金額'}`
+})
+function setSplit(s: Split | undefined) {
+  splitSet.value = { amount: finalAmount.value, split: s }
+  if (!existing.value) ui.setNoSplit(ui.bookId, !s)
+  showSplit.value = false
+}
+// 拆帳名單要包含已離開但還在這筆裡的人
+const splitMembers = useLive(async () => (await db.members.where('bookId').equals(ui.bookId).toArray()), [], [() => ui.bookId])
+const splitPeople = computed(() => splitMembers.value.filter((m) => m.active || split.value?.payerId === m.id || split.value?.shares.some((s) => s.memberId === m.id)))
+
+// ---- 個人帳本的支出分享到共用帳本
+const sharedBooks = useLive<Book[]>(async () => (await db.books.bulkGet((await db.shares.toCollection().primaryKeys()) as string[])).filter((b): b is Book => !!b), [])
+const shareTargets = computed(() => (existing.value?.kind === 'expense' && !share.value ? sharedBooks.value.filter((b) => b.currency === accCur.value) : []))
+async function shareOut(b: Book) {
+  try {
+    const r = await shareTx(existing.value!.id, b.id)
+    existing.value = await db.transactions.get(existing.value!.id)
+    ui.notify(r === 'created' ? `已分享到「${b.name}」` : `已更新「${b.name}」裡的那筆`)
+  } catch (e) {
+    ui.notify((e as Error).message)
+  }
+}
 
 const topCats = computed(() =>
   categories.value.filter((c) => c.kind === (kind.value === 'income' ? 'income' : 'expense') && !c.parentId && !c.hidden),
@@ -250,6 +299,7 @@ onMounted(async () => {
     accountId.value = src.accountId
     toAccountId.value = src.toAccountId ?? ''
     inList.value = !src.hideInList
+    if (props.id) splitSet.value = { amount: src.amount, split: src.split }
     const acc = await db.accounts.get(src.accountId)
     if (src.original) {
       inputCurrency.value = src.original.currency
@@ -364,21 +414,30 @@ async function save(again = false) {
       feeRate: override ? 0 : feeRate.value,
     }
   }
+  tx.split = split.value && plain(split.value)
   if (crossTransfer.value) tx.toAmount = toMinorOf(toExpr.value, toAccount.value!.currency)
-  await saveTx(tx)
+  if (existing.value && (await saveEdit(tx as Transaction, plain(existing.value))) === 'conflict') {
+    ui.notify('有人剛改過這筆，請選一個版本')
+    return router.replace('/share')
+  }
+  if (!existing.value) await saveTx(tx)
   if (route.query.todo) await removeTodo(ui.bookId, String(route.query.todo))
   ui.notify(existing.value ? '已更新' : '已記一筆')
   if (again) {
     expr.value = ''
     note.value = ''
     overrideExpr.value = ''
+    splitSet.value = null
   } else router.back()
 }
 
 async function remove() {
   if (!existing.value) return
-  await deleteTx(existing.value.id)
-  ui.notify('已刪除')
+  if (await changedSince(plain(existing.value))) ui.notify('有人剛改過這筆，請重新打開確認')
+  else {
+    await deleteTx(existing.value.id)
+    ui.notify('已刪除')
+  }
   router.back()
 }
 
@@ -572,10 +631,16 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
         <input v-model="overrideExpr" inputmode="decimal" :placeholder="converted !== null ? `留空用估算 ${toMajor(converted, accCur)}` : '必填'" />
         <span class="hint">{{ accCur }}</span>
       </div>
+      <button v-if="canSplit" type="button" class="field split-row" :disabled="!finalAmount" @click="showSplit = true">
+        <span class="label">拆帳</span><span class="grow">{{ splitText }}</span><span class="muted">›</span>
+      </button>
       <div class="field">
         <label>日期</label>
         <input v-model="date" type="date" required />
       </div>
+      <button v-for="b in shareTargets" :key="b.id" type="button" class="field split-row" @click="shareOut(b)">
+        <span class="label">分享</span><span class="grow">{{ existing?.sharedTo?.[b.id] ? `更新「${b.name}」裡的那筆` : `放到「${b.name}」` }}</span><span class="muted">›</span>
+      </button>
     </div>
 
     <div class="actions">
@@ -596,6 +661,8 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
         </button>
       </div>
     </Sheet>
+
+    <SplitSheet v-if="showSplit" :amount="finalAmount" :currency="accCur" :members="splitPeople" :me="me" :split="split" @close="showSplit = false" @save="setSplit" />
 
     <Sheet v-if="showPaste" title="貼上銀行／LINE 通知" @close="showPaste = false">
       <p class="help" style="margin: 0 4px 10px">貼上刷卡、轉帳或 LINE Pay 通知文字，自動解析金額、帳戶與商家。</p>
@@ -664,6 +731,8 @@ const title = computed(() => (existing.value ? '編輯' : '記一筆'))
 .moze-sub.on .cat-icon { box-shadow: 0 0 0 2px var(--accent); }
 .moze-empty { flex: 1; display: grid; place-items: center; text-align: center; padding: 12px; }
 .paste-box { width: 100%; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); color: inherit; font: inherit; font-size: 1rem; padding: 10px 12px; resize: vertical; }
+.split-row { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.split-row + .field, .field + .split-row { border-top: 1px solid var(--border); }
 .actions { display: flex; justify-content: flex-end; margin-bottom: 8px; }
 .pad-wrap {
   position: fixed;

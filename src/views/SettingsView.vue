@@ -7,6 +7,8 @@ import { getMeta } from '../db/schema'
 import { saveAccount } from '../db/repo'
 import { plain } from '../db/factory'
 import { diffDays, today } from '../domain/dates'
+import { useShare } from '../composables/useShare'
+import { syncAvailable } from '../sync/api'
 import Sheet from '../components/Sheet.vue'
 import { iconText } from '../icons'
 
@@ -59,6 +61,7 @@ const ACCENTS: Array<[Accent, string, string]> = [
   ['peach', '蜜桃', '#d98a5a'],
 ]
 const version = __APP_VERSION__
+const { share } = useShare()
 </script>
 
 <template>
@@ -67,7 +70,7 @@ const version = __APP_VERSION__
 
     <RouterLink v-if="backupAge === null || backupAge >= 14" to="/settings/data" class="banner pending">
       <span>💾</span>
-      <span class="grow small">{{ backupAge === null ? '還沒備份過。' : `已經 ${backupAge} 天沒備份了。` }}資料只存在這台裝置的瀏覽器，記得定期匯出 JSON 備份。</span>
+      <span class="grow small">{{ backupAge === null ? '還沒備份過。' : `已經 ${backupAge} 天沒備份了。` }}個人帳本只存在這台裝置的瀏覽器，記得定期匯出 JSON 備份。</span>
       <span class="chev">›</span>
     </RouterLink>
 
@@ -89,6 +92,17 @@ const version = __APP_VERSION__
       </div>
     </div>
     <p v-if="cards.length" class="help">套用到這個帳本的所有信用卡，也可以在各張卡的設定裡分別調整。</p>
+
+    <template v-if="syncAvailable">
+      <div class="section-label">共用記帳</div>
+      <div class="list">
+        <template v-if="share">
+          <RouterLink to="/share" class="row"><span class="emoji">👥</span><span class="grow">共用設定<div class="sub">成員、邀請、復原碼</div></span><span class="chev">›</span></RouterLink>
+          <RouterLink to="/debts" class="row"><span class="emoji">🤝</span><span class="grow">拆帳結算</span><span class="chev">›</span></RouterLink>
+        </template>
+        <RouterLink to="/join" class="row"><span class="emoji">🏠</span><span class="grow">建立或加入共用帳本<div class="sub">和家人、伴侶一起記</div></span><span class="chev">›</span></RouterLink>
+      </div>
+    </template>
 
     <div class="section-label">資料</div>
     <div class="list">
@@ -131,7 +145,7 @@ const version = __APP_VERSION__
     <div class="list" style="margin-top: 18px">
       <RouterLink to="/help" class="row"><span class="emoji">❓</span><span class="grow">使用說明</span><span class="chev">›</span></RouterLink>
     </div>
-    <p class="help" style="text-align: center; margin-top: 16px">囤囤帳 TunTun v{{ version }} · 資料只存在本機</p>
+    <p class="help" style="text-align: center; margin-top: 16px">囤囤帳 TunTun v{{ version }} · 個人帳本只存在本機</p>
 
     <Sheet v-if="pinSheet" :title="pinSheet === 'set' ? '設定密碼' : '關閉密碼鎖'" @close="pinSheet = null">
       <div class="list">

@@ -5,6 +5,7 @@ import { db, migrateLegacyDb } from './db/schema'
 import { ensureSeed, upgradeCategoryIcons } from './db/seed'
 import { runScheduler } from './domain/scheduler'
 import { checkProgress, getPet } from './db/progress'
+import { startSync, syncNow } from './sync/runner'
 import { hasPin } from './domain/lock'
 import { applyFontScale, applyTheme, useUi } from './stores/ui'
 import BottomNav from './components/BottomNav.vue'
@@ -38,6 +39,7 @@ async function schedule() {
 async function onVisible() {
   if (document.visibilityState !== 'visible') return
   if (await hasPin()) ui.locked = true
+  syncNow()
   schedule()
 }
 
@@ -50,6 +52,7 @@ onMounted(async () => {
   if (!ui.bookId || !(await db.books.get(ui.bookId))) ui.setBook(firstId)
   ui.locked = await hasPin()
   ready.value = true
+  startSync()
   schedule()
   // 降低瀏覽器自動清除 IndexedDB 的機率
   navigator.storage?.persist?.().catch(() => {})

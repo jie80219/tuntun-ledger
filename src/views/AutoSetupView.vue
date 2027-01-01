@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useBook } from '../composables/useBook'
 import { useInstall } from '../composables/useInstall'
+import { useLive } from '../composables/useLive'
+import { db } from '../db/schema'
+import type { Book } from '../db/types'
+import { autoBook } from '../io/autoBook'
 import { useUi } from '../stores/ui'
 import { applyPicks, BANK_IDS, findOwn, formatLast4, parseLast4, PAYS } from '../io/autoSetup'
 import { getPayLinks, previewNotification, setPayLinks, type Preview } from '../io/notifyImport'
@@ -14,6 +18,17 @@ const ui = useUi()
 const router = useRouter()
 const { bookId, accounts, currency } = useBook()
 const { ios, standalone } = useInstall()
+
+// 只能選個人帳本，私人通知不會進共用帳本
+const ownBooks = useLive<Book[]>(async () => {
+  const shared = new Set((await db.shares.toArray()).map((s) => s.bookId))
+  return (await db.books.orderBy('sortOrder').toArray()).filter((b) => !shared.has(b.id))
+}, [])
+function pickBook(id: string) {
+  ui.setBook(id)
+  ui.setAutoBook(id)
+}
+onMounted(async () => pickBook(await autoBook(ui)))
 
 const STEPS = ['銀行', '支付', '捷徑', '通知', '試讀']
 const step = ref(0)
@@ -28,6 +43,7 @@ watch(accounts, async (list) => {
   // 已經有的帳戶先勾好；之後帳戶更新不覆蓋使用者正在改的選擇
   if (!list.length || filled === bookId.value) return
   filled = bookId.value
+  for (const id of Object.keys(banks)) delete banks[id]
   for (const id of BANK_IDS) {
     const cards = findOwn(list, BANKS[id].name, 'credit')
     const deposit = findOwn(list, BANKS[id].name, 'bank').length > 0
@@ -115,6 +131,14 @@ function finish() {
     </ol>
 
     <template v-if="step === 0">
+      <div v-if="ownBooks.length > 1" class="list">
+        <div class="field">
+          <label>記到哪本</label>
+          <select :value="bookId" aria-label="記到哪本帳本" @change="pickBook(($event.target as HTMLSelectElement).value)">
+            <option v-for="b in ownBooks" :key="b.id" :value="b.id">{{ b.name }}</option>
+          </select>
+        </div>
+      </div>
       <h2>你用哪些銀行？</h2>
       <p class="help">收到通知時，會依銀行名稱和末四碼記到對的帳戶。已經有的帳戶不會重複建立。</p>
       <div class="chips">

@@ -37,12 +37,27 @@ export const useUi = defineStore('ui', {
     installDismissed: load('cl.installDismissed', false),
     // 自動記帳精靈：'' 還沒看過、dismissed 首頁不再提示、done 完成
     autoSetup: load<'' | 'dismissed' | 'done'>('cl.autoSetup', ''),
+    autoBookId: load('cl.autoBookId', ''), // 通知自動記帳記到哪本
+    myName: load('cl.myName', ''), // 共用帳本裡顯示的名字
+    noSplit: load<string[]>('cl.noSplit', []), // 新增支出時預設不拆帳的共用帳本
     backupSnoozedUntil: load<string | null>('cl.backupSnoozedUntil', null),
   }),
   actions: {
     setBook(id: string) {
       this.bookId = id
       save('cl.bookId', id)
+    },
+    setAutoBook(id: string) {
+      this.autoBookId = id
+      save('cl.autoBookId', id)
+    },
+    setMyName(name: string) {
+      this.myName = name
+      save('cl.myName', name)
+    },
+    setNoSplit(bookId: string, off: boolean) {
+      this.noSplit = [...this.noSplit.filter((b) => b !== bookId), ...(off ? [bookId] : [])]
+      save('cl.noSplit', this.noSplit)
     },
     setTheme(t: ThemeMode) {
       this.theme = t

@@ -96,8 +96,72 @@ export interface Transaction {
   hideInList?: boolean
   /** 自動產生來源的唯一鍵（r:/a:/inv:），靠 unique index 防重複；一般交易不設定 */
   autoKey?: string
+  /** 共用帳本：記這筆的成員 */
+  createdBy?: string
+  /** 共用帳本：誰付的、每個人分擔多少（帳戶幣別最小單位） */
+  split?: Split
+  /** 個人帳本：已分享到哪些共用帳本（帳本 id → 那邊的交易 id） */
+  sharedTo?: Record<string, string>
   createdAt: number
   updatedAt: number
+}
+
+export interface Split {
+  payerId: string
+  shares: Array<{ memberId: string; amount: number }>
+}
+
+/** 共用帳本的成員 */
+export interface Member {
+  id: string
+  bookId: string
+  name: string
+  role: 'owner' | 'member'
+  active: boolean
+  updatedAt: number
+}
+
+/** 結清紀錄：from 還給 to，只影響誰欠誰，不動帳戶餘額 */
+export interface Settlement {
+  id: string
+  bookId: string
+  from: string
+  to: string
+  amount: number // 帳本幣別最小單位
+  date: DateStr
+  createdAt: number
+  updatedAt: number
+}
+
+/** 這支手機加入的共用帳本與憑證；只存本機，不進備份 */
+export interface Share {
+  bookId: string
+  memberId: string
+  token: string
+  key: string
+  role: 'owner' | 'member'
+  cursor: number
+  lastSyncAt?: number
+  error?: string
+}
+
+/** 上次同步時的版本與內容；base 為 null 代表已刪除 */
+export interface SyncRow {
+  bookId: string
+  type: string
+  id: string
+  rev: number
+  base: string | null
+  /** 已送出、還沒收到回應的內容；null 代表送出的是刪除 */
+  sent?: string | null
+}
+
+/** 兩個人同時改了同一筆：帳上先用對方的，自己的版本留在這裡 */
+export interface Conflict {
+  id: string
+  bookId: string
+  mine: Transaction
+  at: number
 }
 
 export type Freq = 'daily' | 'weekly' | 'monthly' | 'yearly'

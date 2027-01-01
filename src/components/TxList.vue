@@ -3,7 +3,8 @@ import { computed, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { db } from '../db/schema'
 import { confirmTx, deleteTx } from '../db/repo'
-import type { Account, Category, Transaction } from '../db/types'
+import type { Account, Category, Member, Transaction } from '../db/types'
+import { useLive } from '../composables/useLive'
 import { labelDay } from '../domain/dates'
 import { formatMoney } from '../domain/money'
 import CatIcon from './CatIcon.vue'
@@ -15,6 +16,9 @@ const props = defineProps<{
   categories: Map<string, Category>
   showDayTotal?: boolean
 }>()
+
+// 共用帳本才有成員：顯示是誰記的、有沒有拆帳
+const members = useLive<Map<string, Member>>(async () => new Map((await db.members.toArray()).map((m) => [m.id, m])), new Map())
 
 const groups = computed(() => {
   const map = new Map<string, Transaction[]>()
@@ -103,6 +107,9 @@ function dayExpense(list: Transaction[]) {
             <div class="sub">
               <template v-if="t.kind !== 'transfer'">{{ accounts.get(t.accountId)?.name }}</template>
               <template v-if="t.original"> · {{ formatMoney(t.original.amount, t.original.currency) }}</template>
+              <template v-if="members.get(t.createdBy ?? '')"> · {{ members.get(t.createdBy!)!.name }}記的</template>
+              <template v-if="t.split"> · 拆帳</template>
+              <template v-if="t.sharedTo"> · 已分享</template>
               <template v-if="t.note"> · {{ t.note }}</template>
             </div>
           </span>

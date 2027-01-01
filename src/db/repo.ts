@@ -2,6 +2,8 @@ import { db, uid } from './schema'
 import { makeTx } from './factory'
 import type { Account, Book, Budget, Category, Goal, Recurring, Transaction } from './types'
 import { balanceOf } from '../domain/balance'
+import { resizeSplit } from '../domain/debts'
+import { canon } from '../sync/engine'
 
 const stamp = <T extends { updatedAt: number }>(o: T): T => ({ ...o, updatedAt: Date.now() })
 
@@ -9,13 +11,34 @@ const stamp = <T extends { updatedAt: number }>(o: T): T => ({ ...o, updatedAt: 
 export async function saveTx(tx: Partial<Transaction> & Pick<Transaction, 'bookId' | 'kind' | 'date' | 'amount' | 'accountId'>) {
   if (tx.id && (await db.transactions.get(tx.id))) {
     const next = stamp(tx as Transaction)
+    if (!next.split) delete next.split
     if (next.autoKey == null) delete next.autoKey
     await db.transactions.put(next)
     return next.id
   }
-  const created = makeTx(tx)
+  const created = makeTx({ ...tx, createdBy: tx.createdBy ?? (await db.shares.get(tx.bookId))?.memberId })
   await db.transactions.add(created)
   return created.id
+}
+
+/** 開著編輯畫面時，這筆是不是被其他成員改掉或刪掉了 */
+export async function changedSince(opened: Transaction): Promise<boolean> {
+  if (!(await db.shares.get(opened.bookId))) return false
+  const cur = await db.transactions.get(opened.id)
+  const of = (t: Transaction) => canon('tx', { ...t, createdBy: undefined })
+  return !cur || of(cur) !== of(opened)
+}
+
+/** 儲存編輯；期間被別人改過就不覆蓋，兩個版本都留著讓使用者選 */
+export async function saveEdit(tx: Transaction, opened: Transaction): Promise<'saved' | 'conflict'> {
+  return db.transaction('rw', db.transactions, db.shares, db.conflicts, async () => {
+    if (await changedSince(opened)) {
+      await db.conflicts.put({ id: tx.id, bookId: tx.bookId, mine: stamp(tx), at: Date.now() })
+      return 'conflict'
+    }
+    await saveTx(tx)
+    return 'saved'
+  })
 }
 
 export const deleteTx = (id: string) => db.transactions.delete(id)
@@ -37,6 +60,7 @@ export async function confirmTx(
   const patch: Partial<Transaction> = { status: 'confirmed', pendingReason: undefined, updatedAt: Date.now() }
   if (actualAmount !== undefined) {
     patch.amount = actualAmount
+    if (tx.split) patch.split = resizeSplit(tx.amount, actualAmount, tx.split)
     if (tx.kind === 'transfer' && opts.sameCurrency) patch.toAmount = actualAmount
     else if (tx.kind === 'transfer' && opts.toAmount !== undefined) patch.toAmount = opts.toAmount
     if (tx.original?.amount && opts.originalDecimals !== undefined && opts.accountDecimals !== undefined) {
@@ -54,7 +78,11 @@ export async function saveBook(b: Book) {
 }
 
 export async function deleteBook(id: string) {
-  await db.transaction('rw', [db.books, db.accounts, db.categories, db.transactions, db.recurring, db.budgets, db.goals], async () => {
+  // 直接刪會被當成「把大家的帳都刪掉」，要先離開或停止共用
+  if (await db.shares.get(id)) throw new Error('共用帳本要先離開或停止共用')
+  await db.transaction('rw', [db.books, db.accounts, db.categories, db.transactions, db.recurring, db.budgets, db.goals, db.members, db.settlements], async () => {
+    await db.members.where('bookId').equals(id).delete()
+    await db.settlements.where('bookId').equals(id).delete()
     await db.transactions.where('bookId').equals(id).delete()
     await db.goals.where('bookId').equals(id).delete()
     await db.accounts.where('bookId').equals(id).delete()

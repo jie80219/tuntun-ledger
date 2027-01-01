@@ -73,7 +73,11 @@ export function buildCategories(bookId: string): Category[] {
   return out
 }
 
-export async function createBook(p: Pick<Book, 'name' | 'currency' | 'icon'>, d: LedgerDB = db): Promise<Book> {
+export async function createBook(
+  p: Pick<Book, 'name' | 'currency' | 'icon'> & { id?: string },
+  d: LedgerDB = db,
+  account?: Partial<Account>,
+): Promise<Book> {
   const now = Date.now()
   const book: Book = {
     id: uid(),
@@ -95,6 +99,7 @@ export async function createBook(p: Pick<Book, 'name' | 'currency' | 'icon'>, d:
     includeInNetWorth: true,
     sortOrder: 0,
     updatedAt: now,
+    ...account,
   }
   await d.transaction('rw', d.books, d.accounts, d.categories, async () => {
     await d.books.add(book)

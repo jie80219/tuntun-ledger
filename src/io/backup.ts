@@ -1,4 +1,4 @@
-import { db as defaultDb, TABLES, type LedgerDB, type TableName } from '../db/schema'
+import { db as defaultDb, scopeInvoiceKey, TABLES, type LedgerDB, type TableName } from '../db/schema'
 
 export const BACKUP_APP = 'tuntun-ledger'
 /** 改名前匯出的備份也要能還原 */
@@ -15,10 +15,15 @@ export interface Backup {
   tables: Partial<Record<TableName, unknown[]>>
 }
 
+/** 屬於哪本帳本；fxRates、meta、assets 不分帳本 */
+const bookOf = (t: TableName, row: Record<string, any>): string | undefined => (t === 'books' ? row.id : row.bookId)
+
+/** 共用帳本不在備份裡：還原舊檔會把大家的帳蓋掉，換手機請用復原碼 */
 export async function exportBackup(d: LedgerDB = defaultDb): Promise<Backup> {
   const tables: Backup['tables'] = {}
-  await d.transaction('r', TABLES.map((t) => d.table(t)), async () => {
-    for (const t of TABLES) tables[t] = await d.table(t).toArray()
+  await d.transaction('r', [...TABLES.map((t) => d.table(t)), d.shares], async () => {
+    const shared = new Set((await d.shares.toArray()).map((s) => s.bookId))
+    for (const t of TABLES) tables[t] = (await d.table(t).toArray()).filter((r) => !shared.has(bookOf(t, r) ?? ''))
   })
   return { app: BACKUP_APP, schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), tables }
 }
@@ -46,12 +51,17 @@ export async function importBackup(
     if (lost.length) throw new Error(`備份檔不完整（缺少 ${lost.join('、')}），沒有更動任何資料`)
   }
   let written = 0
-  await d.transaction('rw', TABLES.map((t) => d.table(t)), async () => {
+  await d.transaction('rw', [...TABLES.map((t) => d.table(t)), d.shares], async () => {
+    const shared = new Set((await d.shares.toArray()).map((s) => s.bookId))
     for (const t of TABLES) {
-      const rows = (b.tables[t] ?? []) as Array<Record<string, any>>
+      // 備份檔不能動到正在共用的帳本
+      const rows = ((b.tables[t] ?? []) as Array<Record<string, any>>).filter((r) => !shared.has(bookOf(t, r) ?? ''))
+      if (t === 'transactions') rows.forEach((r) => scopeInvoiceKey(r as never))
       const table = d.table(t)
       if (mode === 'overwrite') {
+        const keep = shared.size ? (await table.toArray()).filter((r) => shared.has(bookOf(t, r) ?? '')) : []
         await table.clear()
+        await table.bulkAdd(keep)
         await table.bulkAdd(rows)
         written += rows.length
         continue

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { db, getMeta, setMeta } from '../db/schema'
+import { db, getMeta, invoiceKey, setMeta } from '../db/schema'
 import type { MerchantRule } from '../db/types'
 import { makeTx } from '../db/factory'
 import { useBook } from '../composables/useBook'
@@ -8,6 +8,7 @@ import { useUi } from '../stores/ui'
 import { downloadFile, exportBackup, importBackup, validateBackup, type Backup } from '../io/backup'
 import { transactionsToCsv } from '../io/csv'
 import { matchRule, parseInvoiceCsv, type Invoice } from '../io/invoice'
+import { syncAvailable } from '../sync/api'
 import { getRules, setRules } from '../io/rules'
 import { addDays, diffDays, today } from '../domain/dates'
 import { formatMoney, toMinor } from '../domain/money'
@@ -106,7 +107,7 @@ async function pickInvoice(e: Event) {
   const existing = new Set((await db.transactions.where('autoKey').startsWith('inv:').toArray()).map((t) => t.autoKey))
   rows.value = invs.map((inv) => {
     const rule = matchRule(rules.value, inv.sellerName) ?? matchRule(rules.value, inv.items.map((i) => i.name).join(' '))
-    const dup = existing.has(`inv:${inv.invoiceNo}`)
+    const dup = existing.has(invoiceKey(ui.bookId, inv.invoiceNo))
     return { inv, categoryId: rule?.categoryId, selected: !dup, dup }
   })
   const def = accounts.value.find((a) => a.type === 'credit' && !a.archived) ?? accounts.value.find((a) => !a.archived)
@@ -142,7 +143,7 @@ async function doInvoiceImport() {
       categoryId: r.categoryId || fallbackCat.value || undefined,
       note: [r.inv.sellerName, items.slice(0, 3).join('、') + (items.length > 3 ? '…' : '')].filter(Boolean).join(' · '),
       invoiceNo: r.inv.invoiceNo,
-      autoKey: `inv:${r.inv.invoiceNo}`,
+      autoKey: invoiceKey(ui.bookId, r.inv.invoiceNo),
     })
     try {
       await db.transactions.add(tx)
@@ -160,7 +161,7 @@ async function doInvoiceImport() {
   <main class="page no-nav">
     <TopBar title="資料" back />
 
-    <div class="section-label">JSON 備份（全部帳本）</div>
+    <div class="section-label">JSON 備份（全部個人帳本）</div>
     <div class="list">
       <button class="row" @click="doExport">
         <span class="emoji">⬇️</span>
@@ -171,7 +172,7 @@ async function doInvoiceImport() {
         <input type="file" accept="application/json,.json" hidden @change="pickBackup" />
       </label>
     </div>
-    <p class="help">換手機或換瀏覽器時，在舊裝置下載備份、新裝置還原。建議存到 iCloud 雲碟或 Google Drive。</p>
+    <p class="help">換手機或換瀏覽器時，在舊裝置下載備份、新裝置還原。建議存到 iCloud 雲碟或 Google Drive。<template v-if="syncAvailable">共用帳本不在備份裡，換手機請用「共用設定」的復原碼。</template></p>
 
     <div class="section-label">CSV 匯出（目前帳本）</div>
     <div class="list">

@@ -147,7 +147,10 @@ async function runAutopay(
   rate: NonNullable<SchedulerDeps['getRate']>,
   result: SchedulerResult,
 ) {
+  // 共用帳本的卡只由擁有者的手機產生，避免每個人都記一筆
+  const joined = new Set((await d.shares.toArray()).filter((s) => s.role !== 'owner').map((s) => s.bookId))
   for (const card of accounts.values()) {
+    if (joined.has(card.bookId)) continue
     const c = card.credit
     if (card.type !== 'credit' || !c || c.autopay === 'off' || !c.payFromAccountId || card.archived) continue
     const bank = accounts.get(c.payFromAccountId)

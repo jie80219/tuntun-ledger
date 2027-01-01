@@ -1,9 +1,16 @@
 import Dexie, { type Table } from 'dexie'
-import type { Account, Asset, Book, Budget, Category, FxRate, Goal, Meta, Recurring, Transaction } from './types'
+import type { Account, Asset, Book, Budget, Category, Conflict, FxRate, Goal, Member, Meta, Recurring, Settlement, Share, SyncRow, Transaction } from './types'
 
 export const DB_NAME = 'tuntun-ledger'
 /** 改名前的資料庫名稱，啟動時搬到新名稱 */
 const LEGACY_DB_NAME = 'canned-ledger'
+
+/** 發票鍵要分帳本：同一張發票可以同時在個人帳本和共用帳本 */
+export const invoiceKey = (bookId: string, no: string) => `inv:${bookId}:${no}`
+export function scopeInvoiceKey(t: { bookId: string; autoKey?: string }) {
+  const old = t.autoKey?.match(/^inv:([^:]+)$/)
+  if (old) t.autoKey = invoiceKey(t.bookId, old[1])
+}
 
 export class LedgerDB extends Dexie {
   books!: Table<Book, string>
@@ -16,6 +23,11 @@ export class LedgerDB extends Dexie {
   meta!: Table<Meta, string>
   assets!: Table<Asset, string>
   goals!: Table<Goal, string>
+  members!: Table<Member, string>
+  settlements!: Table<Settlement, string>
+  shares!: Table<Share, string>
+  syncRows!: Table<SyncRow, [string, string, string]>
+  conflicts!: Table<Conflict, string>
 
   constructor(name = DB_NAME) {
     super(name)
@@ -32,9 +44,18 @@ export class LedgerDB extends Dexie {
     })
     this.version(2).stores({ assets: 'id' })
     this.version(3).stores({ goals: 'id, bookId, accountId' })
+    // 共用帳本
+    this.version(4).stores({
+      members: 'id, bookId',
+      settlements: 'id, bookId',
+      shares: 'bookId',
+      syncRows: '[bookId+type+id], bookId',
+      conflicts: 'id, bookId',
+    }).upgrade((tx) => tx.table('transactions').toCollection().modify(scopeInvoiceKey))
   }
 }
 
+/** 可備份的資料；共用帳本的憑證和同步狀態刻意不列入 */
 export const TABLES = [
   'books',
   'accounts',
@@ -46,6 +67,8 @@ export const TABLES = [
   'meta',
   'assets',
   'goals',
+  'members',
+  'settlements',
 ] as const
 
 export type TableName = (typeof TABLES)[number]

@@ -24,9 +24,10 @@
 
 ## 你的資料在哪裡
 
-- 帳目存在瀏覽器的 IndexedDB，沒有伺服器、沒有帳號，也沒有使用追蹤。
-- 連網只用來下載 App 和查詢匯率，不會送出帳目。
-- 換手機或清除瀏覽器資料前，請到「設定 → 資料」下載備份檔。
+- 個人帳本只存在瀏覽器的 IndexedDB，沒有帳號，也沒有使用追蹤。
+- 共用帳本（選用）會在手機上用 AES-256-GCM 加密後，經過 `server/` 的中繼站（Cloudflare Worker + D1）同步給成員；中繼站沒有金鑰，看得到的只有成員數、更新時間和資料大小。沒加入共用帳本就不會連線。
+- 除了共用帳本，連網只用來下載 App 和查詢匯率，不會送出帳目。
+- 換手機或清除瀏覽器資料前，請到「設定 → 資料」下載備份檔；共用帳本不在備份裡，要另外存好復原碼。
 - **iPhone 請先加到主畫面再開始記**：Safari 和主畫面版的資料是分開的，搬移要靠備份檔。
 
 ## 開發
@@ -42,3 +43,17 @@ npm run typecheck  # 型別檢查
 ```
 
 使用 Vue 3、Pinia、Dexie、vite-plugin-pwa。推送到 `main` 後，GitHub Actions 會測試並部署到 GitHub Pages。
+
+## 共用帳本的中繼站
+
+需要 Node 22 以上和免費的 Cloudflare 帳號。
+
+```bash
+cd server
+npx wrangler login
+npx wrangler d1 create tuntun-sync          # 把 database_id 填進 wrangler.toml
+npx wrangler d1 migrations apply DB --remote
+npx wrangler deploy                         # 把網址填進 .env.production 的 VITE_SYNC_URL
+```
+
+沒設定 `VITE_SYNC_URL` 時，App 不會顯示共用功能。

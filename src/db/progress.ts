@@ -28,7 +28,7 @@ function hourOf(t: Transaction): number | undefined {
 }
 
 export async function loadProgress(d: LedgerDB = db, ref = today()) {
-  const [txs, books, budgets, goals, accounts, recurring, backupAt] = await Promise.all([
+  const [allTxs, books, budgets, goals, accounts, recurring, backupAt, shares] = await Promise.all([
     d.transactions.toArray(),
     d.books.toArray(),
     d.budgets.toArray(),
@@ -36,7 +36,11 @@ export async function loadProgress(d: LedgerDB = db, ref = today()) {
     d.accounts.toArray(),
     d.recurring.count(),
     getMeta<string | null>('lastBackupAt', null, d),
+    d.shares.toArray(),
   ])
+  // 共用帳本裡別人記的不算我的成就
+  const me = new Map(shares.map((s) => [s.bookId, s.memberId]))
+  const txs = allTxs.filter((t) => !me.has(t.bookId) || !t.createdBy || t.createdBy === me.get(t.bookId))
   const days = recordDays(txs, ref)
   const months = budgetMonths(txs, books, budgets, ref)
   const goalRows = goals
