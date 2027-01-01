@@ -6,6 +6,7 @@ export const router = createRouter({
   routes: [
     { path: '/', component: () => import('../views/HomeView.vue'), meta: { nav: true } },
     { path: '/add', component: () => import('../views/TxEditor.vue') },
+    { path: '/auto', component: () => import('../views/AutoView.vue') },
     { path: '/tx/:id', component: () => import('../views/TxEditor.vue'), props: true },
     { path: '/stats', component: () => import('../views/StatsView.vue'), meta: { nav: true } },
     { path: '/accounts', component: () => import('../views/AccountsView.vue'), meta: { nav: true } },

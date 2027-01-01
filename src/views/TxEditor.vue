@@ -102,8 +102,8 @@ function pickRecent(id: string) {
   parentId.value = categoryMap.value.get(id)?.parentId ?? id
 }
 
-function applyNotifyText(raw: string) {
-  const parsed = parseNotifyText(raw, accounts.value, rules.value, categories.value)
+function applyNotifyText(raw: string, hint = '') {
+  const parsed = parseNotifyText(raw, accounts.value, rules.value, categories.value, hint)
   kind.value = parsed.kind
   if (parsed.amount !== undefined) expr.value = String(parsed.amount)
   if (parsed.date) date.value = parsed.date
@@ -112,6 +112,8 @@ function applyNotifyText(raw: string) {
     const acc = accountMap.value.get(parsed.accountId)
     if (acc) inputCurrency.value = acc.currency
   }
+  if (parsed.currency && parsed.kind !== 'transfer') inputCurrency.value = parsed.currency
+  if (parsed.toAccountId) toAccountId.value = parsed.toAccountId
   if (parsed.note) note.value = parsed.note
   if (parsed.categoryId) {
     const c = categoryMap.value.get(parsed.categoryId)
@@ -270,12 +272,12 @@ onMounted(async () => {
     if (route.query.kind === 'income' || route.query.kind === 'transfer') kind.value = route.query.kind
     const last = bookTxs[0]
     const acc = (last && accountMap.value.get(last.accountId)) || (await db.accounts.where('bookId').equals(ui.bookId).first())
-    accountId.value = (route.query.account as string) || acc?.id || ''
+    accountId.value = (accountMap.value.get(String(route.query.account ?? '')) ?? acc)?.id ?? ''
     inputCurrency.value = (await db.accounts.get(accountId.value))?.currency ?? 'TWD'
 
     // iOS 捷徑 / URL 參數快速帶入
     if (route.query.text) {
-      applyNotifyText(String(route.query.text))
+      applyNotifyText(String(route.query.text), String(route.query.account ?? ''))
     } else {
       if (route.query.amount) expr.value = String(route.query.amount)
       if (route.query.date) date.value = String(route.query.date)

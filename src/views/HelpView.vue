@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import TopBar from '../components/TopBar.vue'
+
+// webapp:// 會打開主畫面版；https:// 會打開 Safari
+const autoUrl = `${location.href.split('#')[0].replace(/^https?:/, 'webapp:')}#/auto`
 </script>
 
 <template>
@@ -43,14 +46,24 @@ import TopBar from '../components/TopBar.vue'
     </section>
 
     <section class="card">
-      <h3>📲 iOS 捷徑快速記帳（LINE 通知）</h3>
-      <p>iOS 系統不允許背景攔截 LINE 通知，建議用「複製通知文字」或「截圖」搭配 iPhone <b>動作按鈕 / 背面輕點</b> 一鍵記帳：</p>
+      <h3>📲 收到通知自動記帳（iOS 27 以上）</h3>
+      <p>刷卡、轉帳、自動扣繳、入帳，只要銀行 App 或 LINE 有跳通知，就能直接記進來，不用按確認。</p>
       <ul>
-        <li>在 iOS「捷徑」App 新增捷徑：<b>取得剪貼簿</b>（或從照片擷取文字）→ <b>URL 編碼</b> → <b>打開 URL</b>。</li>
-        <li>網址填：<code>你的網址/#/add?text=[URL 編碼後的文字]</code>。</li>
-        <li>也能直接帶參數：<code>/#/add?amount=165&amp;account=國泰&amp;note=星巴克</code>。</li>
-        <li>或在「記一筆」右上角點<b>貼上通知</b>，自動辨識金額、銀行／卡片與分類。</li>
+        <li>在「捷徑 → 自動化」新增<b>收到通知</b>的自動化，選銀行 App，並設為立即執行。每家銀行各做一個。</li>
+        <li>動作依序加入：通知的<b>內文</b> → <b>URL 編碼</b> → <b>打開 URL</b>。</li>
+        <li>網址填：<code>{{ autoUrl }}?account=國泰&amp;text=[編碼後的文字]</code>，<code>account</code> 換成這家銀行在囤囤帳的帳戶名稱。</li>
+        <li>請從主畫面版開啟這一頁，網址才會正確。先用一筆小額測試，確認打開的是<b>主畫面版</b>而不是 Safari，兩邊的帳目是分開的。</li>
+        <li>同一家銀行有好幾張卡時，把末四碼寫進帳戶名稱（例如「國泰 1234」）就能分辨。</li>
       </ul>
+      <p>手機鎖定時不能打開 App。想等解鎖後一次記完，可以讓自動化改成把「目前日期（yyyy-MM-dd HH:mm）＋通知內文」附加到檔案，每則之間加一行 <code>===</code>，再用另一個捷徑把整份檔案用同樣的網址送進來，然後清空檔案。</p>
+      <ul>
+        <li>驗證碼、交易失敗、帳單提醒不會記帳；同一則通知不會重複記。</li>
+        <li>自己帳戶之間的轉帳記成轉帳；轉給別人記成支出。</li>
+        <li>信用卡已開「自動扣款」時，扣款通知只會更新那筆金額，不會多記一筆。</li>
+        <li>讀不出金額或帳戶時才會打開記帳畫面，讓你補上。</li>
+        <li>同一筆消費若同時有 Apple 錢包、銀行和 LINE 通知，請只選一個來源，否則會重複。</li>
+      </ul>
+      <p>沒有通知時，也可以在「記一筆」右上角點<b>貼上通知</b>，或用 <code>/#/add?amount=165&amp;account=國泰&amp;note=星巴克</code> 帶入。</p>
     </section>
 
     <section class="card">
@@ -68,5 +81,6 @@ import TopBar from '../components/TopBar.vue'
 <style scoped>
 .help-page h3 { margin: 0 0 6px; font-size: 1rem; }
 .help-page p, .help-page li { font-size: 0.875rem; line-height: 1.65; margin: 6px 0; }
+.help-page code { overflow-wrap: anywhere; }
 .help-page ul { padding-left: 20px; margin: 6px 0; }
 </style>
