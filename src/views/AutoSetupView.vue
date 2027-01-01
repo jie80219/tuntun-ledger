@@ -157,7 +157,8 @@ function finish() {
       <p v-else-if="!standalone" class="banner pending">請先把囤囤帳加到主畫面，再從主畫面版做這個設定。Safari 裡的帳目和主畫面版是分開的。</p>
       <ol class="how">
         <li>點下面的按鈕下載捷徑，打開後按「加入捷徑」。</li>
-        <li>它會問帳戶名稱：<b>通常留空就好</b>。如果某家銀行的通知沒寫銀行名，再複製一份捷徑給它專用，並填那個帳戶的名稱。</li>
+        <li>它會問要讀哪些 App：選<b>會通知你付款的 App</b>，例如銀行、LINE、LINE Pay、街口；要讀刷卡簡訊就加「訊息」。</li>
+        <li>以前加過舊版的話，先把舊的「囤囤帳自動記帳」刪掉。</li>
       </ol>
       <a class="btn block" :href="shortcutUrl" target="_blank" rel="noopener" download="囤囤帳自動記帳.shortcut">取得捷徑</a>
       <button class="btn ghost block" @click="copyLink">複製連結，改用 Safari 開啟</button>
@@ -165,16 +166,17 @@ function finish() {
     </template>
 
     <template v-else-if="step === 3">
-      <h2>選擇要讀哪些通知</h2>
+      <h2>打開自動化</h2>
       <ol class="how">
-        <li>在捷徑 App 長按「囤囤帳自動記帳」→「編輯」。</li>
-        <li>在最上方加入自動化「<b>收到通知</b>」，選銀行或支付 App，並打開開關。</li>
-        <li>「通知文字」動作裡的變數要是「<b>通知</b>」。</li>
-        <li>用 LINE 收銀行通知時，加上過濾條件「標題包含銀行名稱」，一般聊天才不會觸發。</li>
+        <li>打開捷徑 App 的「<b>自動化</b>」分頁，點「收到通知」那一項。</li>
+        <li>確認 App 清單裡有你選的 App。之後用「+」加 App，也要回頭看<b>原本的還在不在</b>。</li>
+        <li>打開自動化開關，並選「<b>立即執行</b>」，不要每次詢問。</li>
+        <li>回到捷徑按 ▶，貼上一則銀行通知。會打開囤囤帳並顯示「已記帳」就完成了，測試那筆記得刪掉。</li>
       </ol>
       <div class="list">
-        <div class="row"><span class="emoji">✅</span><span class="grow wrap">優先選銀行自己的 App，通知裡通常有金額。</span></div>
+        <div class="row"><span class="emoji">✅</span><span class="grow wrap">優先選銀行自己的 App，通知裡通常有金額。聊天和驗證碼會自動略過。</span></div>
         <div class="row"><span class="emoji">⚠️</span><span class="grow wrap">LINE 的圖文通知常常只有一行摘要，沒有金額就讀不到。</span></div>
+        <div class="row"><span class="emoji">🔒</span><span class="grow wrap">手機鎖定時打不開囤囤帳，那段時間的通知不會記到。</span></div>
         <div class="row"><span class="emoji">☝️</span><span class="grow wrap">同一家銀行只選一個來源，App 和 LINE 都選會記兩次。</span></div>
       </div>
       <button class="btn block" @click="step = 4">下一步</button>
