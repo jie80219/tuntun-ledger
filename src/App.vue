@@ -39,8 +39,9 @@ async function schedule() {
 async function onVisible() {
   if (document.visibilityState !== 'visible') return
   if (await hasPin()) ui.locked = true
+  // 先產生週期記帳，同一筆的扣款通知才認得出來
+  await schedule()
   syncNow()
-  schedule()
 }
 
 onMounted(async () => {
@@ -52,8 +53,7 @@ onMounted(async () => {
   if (!ui.bookId || !(await db.books.get(ui.bookId))) ui.setBook(firstId)
   ui.locked = await hasPin()
   ready.value = true
-  startSync()
-  schedule()
+  schedule().then(startSync)
   // 降低瀏覽器自動清除 IndexedDB 的機率
   navigator.storage?.persist?.().catch(() => {})
   document.addEventListener('visibilitychange', onVisible)

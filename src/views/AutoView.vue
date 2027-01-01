@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { addTodo, getTodos, importNotification, removeTodo, splitNotifications, type AutoTodo, type ImportResult } from '../io/notifyImport'
+import { getTodos, importAll, removeTodo, type AutoTodo } from '../io/notifyImport'
 import { autoBook } from '../io/autoBook'
 import { useLive } from '../composables/useLive'
 import { useUi } from '../stores/ui'
@@ -21,19 +21,7 @@ async function run(text: string, hint: string) {
   // 固定記到個人帳本，不管現在停在哪一本
   const target = await autoBook(ui)
   if (target !== ui.bookId) ui.setBook(target)
-  const results: ImportResult[] = []
-  const added: AutoTodo[] = []
-  for (const t of splitNotifications(text)) {
-    let r: ImportResult
-    try {
-      r = await importNotification(t, ui.bookId, hint)
-    } catch (e) {
-      console.error('[auto]', e)
-      r = { status: 'incomplete', message: '記帳失敗，請手動補上', text: t }
-    }
-    results.push(r)
-    if (r.status === 'incomplete') added.push(await addTodo(ui.bookId, r, hint))
-  }
+  const { results, added } = await importAll(text, ui.bookId, hint)
   busy.value = false
   // 有通知進來代表已經設定好了
   if (results.length) ui.setAutoSetup('done')

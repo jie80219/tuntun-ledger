@@ -13,7 +13,7 @@ const autoUrl = `${location.href.split('#')[0].replace(/^https?:/, 'webapp:')}#/
 
     <section class="card">
       <h3>🐹 資料存在哪？</h3>
-      <p>個人帳本都存在這個瀏覽器的 IndexedDB，不會上傳到任何伺服器。換來的代價是：<b>清除瀏覽器資料、刪掉主畫面 App 就會遺失</b>。請定期到「設定 → 資料」下載 JSON 備份。</p>
+      <p>個人帳本都存在這個瀏覽器的 IndexedDB，不會上傳到任何伺服器（開啟通知自動記帳時，付款通知會加密後經同步服務送到這支手機）。換來的代價是：<b>清除瀏覽器資料、刪掉主畫面 App 就會遺失</b>。請定期到「設定 → 資料」下載 JSON 備份。</p>
       <p>iPhone 請用 Safari「分享 → 加入主畫面」安裝。沒安裝的話，Safari 可能在 7 天沒開啟後清除網站資料。</p>
       <p><b>Safari 和主畫面版的資料是分開的</b>。已經在 Safari 記過帳的話，先到「設定 → 資料」下載備份，再到主畫面版還原。</p>
     </section>
@@ -73,7 +73,8 @@ const autoUrl = `${location.href.split('#')[0].replace(/^https?:/, 'webapp:')}#/
         <li>讀不出金額或帳戶時會放在首頁的「等你補上」，不會亂記。</li>
         <li>同一家銀行請只選一個通知來源，App 和 LINE 都選可能會記兩次。</li>
       </ul>
-      <p>手機鎖定時不能打開 App，要先解鎖。也可以讓自動化把「目前日期（yyyy-MM-dd HH:mm）＋通知內文」附加到檔案，每則之間加一行 <code>===</code>，再用另一個捷徑把整份檔案送到 <code>{{ autoUrl }}?text=[編碼後的文字]</code>，然後清空檔案。</p>
+      <p>捷徑會在背景把付款通知送來，不用打開 App；下次打開囤囤帳時一次記好。通知送達後立刻加密，只有你的手機解得開，取走就刪除；超過 30 天沒取走也會刪除。</p>
+      <p>自己做捷徑的話，也可以開啟 <code>{{ autoUrl }}?text=[編碼後的文字]</code> 直接記帳，多則之間加一行 <code>===</code>。</p>
       <p>沒有通知時，也可以在「記一筆」右上角點<b>貼上通知</b>，或用 <code>/#/add?amount=165&amp;account=國泰&amp;note=星巴克</code> 帶入。</p>
     </section>
 

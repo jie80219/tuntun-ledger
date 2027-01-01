@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useBook } from '../composables/useBook'
 import { useInstall } from '../composables/useInstall'
 import { useLive } from '../composables/useLive'
 import { db } from '../db/schema'
 import type { Book } from '../db/types'
+import { connectInbox, disconnectInbox, getInbox, type Inbox } from '../io/inbox'
+import { errorText, syncAvailable } from '../sync/api'
+import { syncNow } from '../sync/runner'
 import { autoBook } from '../io/autoBook'
 import { useUi } from '../stores/ui'
 import { applyPicks, BANK_IDS, findOwn, formatLast4, parseLast4, PAYS } from '../io/autoSetup'
@@ -102,6 +105,42 @@ async function copyLink() {
   }
 }
 
+// 背景收件匣：捷徑不用打開 App 就能把通知送來
+const inbox = useLive<Inbox | null>(getInbox, null)
+const busy = ref(false)
+async function guard(f: () => Promise<unknown>) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await f()
+  } catch (e) {
+    ui.notify(errorText(e))
+  } finally {
+    busy.value = false
+  }
+}
+const connect = () => guard(connectInbox)
+const disconnect = () => guard(async () => {
+  await disconnectInbox()
+  ui.notify('已中斷，捷徑不會再送通知過來')
+})
+async function copyCode() {
+  try {
+    await navigator.clipboard.writeText(inbox.value!.code)
+    ui.notify('已複製連線碼')
+  } catch {
+    ui.notify('無法複製，請長按連線碼')
+  }
+}
+const when = (t: number) => new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+// 等測試通知時查快一點，離開這一步就停
+let timer: ReturnType<typeof setInterval> | undefined
+watch(step, (s) => {
+  clearInterval(timer)
+  if (s === 3) timer = setInterval(() => document.visibilityState === 'visible' && syncNow(), 4000)
+})
+onUnmounted(() => clearInterval(timer))
+
 // ---- 5 試讀
 const sample = ref('')
 const preview = ref<Preview | null>(null)
@@ -179,29 +218,46 @@ function finish() {
       <h2>加入捷徑</h2>
       <p v-if="!ios" class="banner pending">自動讀取通知需要 iPhone（iOS 27 以上）。其他裝置可以在「記一筆」用「貼上通知」。</p>
       <p v-else-if="!standalone" class="banner pending">請先把囤囤帳加到主畫面，再從主畫面版做這個設定。Safari 裡的帳目和主畫面版是分開的。</p>
-      <ol class="how">
-        <li>點下面的按鈕下載捷徑，打開後按「加入捷徑」。</li>
-        <li>它會問要讀哪些 App：選<b>會通知你付款的 App</b>，例如銀行、LINE、LINE Pay、街口；要讀刷卡簡訊就加「訊息」。</li>
-        <li>以前加過舊版的話，先把舊的「囤囤帳自動記帳」刪掉。</li>
-      </ol>
-      <a class="btn block" :href="shortcutUrl" target="_blank" rel="noopener" download="囤囤帳自動記帳.shortcut">取得捷徑</a>
-      <button class="btn ghost block" @click="copyLink">複製連結，改用 Safari 開啟</button>
-      <button class="btn block" @click="step = 3">已加入，下一步</button>
+      <p class="help">捷徑會在背景把付款通知送過來，不用一則一則打開囤囤帳。打開 App 時會一次全部記好。</p>
+      <p v-if="!syncAvailable" class="banner pending">這個版本沒有設定同步服務，不能使用背景記帳。</p>
+      <template v-else-if="!inbox || inbox.error">
+        <p v-if="inbox?.error" class="banner pending">{{ inbox.error }}</p>
+        <div class="card small">聊天和驗證碼在手機上就會被略過。付款通知會經由囤囤帳的同步服務送來，收到後立刻加密，只有這支手機解得開，取走就刪除。</div>
+        <button class="btn block" :disabled="busy" @click="connect">{{ busy ? '連線中…' : '同意並建立連線' }}</button>
+      </template>
+      <template v-else>
+        <ol class="how">
+          <li>先複製連線碼。它只能把通知送進來，不能讀你的帳，但也不要給別人。</li>
+          <li>以前加過舊版的話，把舊的「囤囤帳自動記帳」刪掉。</li>
+          <li>下載捷徑並打開，按「加入捷徑」，<b>貼上連線碼</b>。</li>
+          <li>選<b>會通知你付款的 App</b>，例如銀行、LINE Pay、街口；要讀刷卡簡訊就加「訊息」。</li>
+        </ol>
+        <button class="btn block" @click="copyCode">1. 複製連線碼</button>
+        <p class="code">{{ inbox.code }}</p>
+        <a class="btn block" :href="shortcutUrl" target="_blank" rel="noopener" download="囤囤帳自動記帳.shortcut">2. 取得捷徑</a>
+        <button class="btn ghost block" @click="copyLink">下載不了？複製連結改用 Safari 開啟</button>
+        <button class="btn block" @click="step = 3">已加入，下一步</button>
+        <button class="link" :disabled="busy" @click="disconnect">中斷連線並刪除還沒取走的通知</button>
+      </template>
     </template>
 
     <template v-else-if="step === 3">
-      <h2>打開自動化</h2>
+      <h2>測試並打開自動化</h2>
       <ol class="how">
-        <li>打開捷徑 App 的「<b>自動化</b>」分頁，點「收到通知」那一項。</li>
+        <li>在捷徑 App 點「囤囤帳自動記帳」按 ▶，再按「完成」。問到網路連線時選「<b>一律允許</b>」，沒選的話背景會送不出來。</li>
+        <li>回到這裡，下面會顯示「捷徑已連上」。測試不會記帳。</li>
+        <li>到捷徑 App 的「<b>自動化</b>」分頁，點「收到通知」，打開開關並選「<b>立即執行</b>」。</li>
         <li>確認 App 清單裡有你選的 App。之後用「+」加 App，也要回頭看<b>原本的還在不在</b>。</li>
-        <li>打開自動化開關，並選「<b>立即執行</b>」，不要每次詢問。</li>
-        <li>回到捷徑按 ▶，貼上一則銀行通知。會打開囤囤帳並顯示「已記帳」就完成了，測試那筆記得刪掉。</li>
       </ol>
+      <div class="card" role="status">
+        <b>{{ inbox?.testedAt ? '✅ 捷徑已連上' : '⏳ 等待測試…' }}</b>
+        <p v-if="inbox?.lastAt" class="small muted">上次收到：{{ when(inbox.lastAt) }}</p>
+      </div>
       <div class="list">
-        <div class="row"><span class="emoji">✅</span><span class="grow wrap">優先選銀行自己的 App，通知裡通常有金額。聊天和驗證碼會自動略過。</span></div>
+        <div class="row"><span class="emoji">✅</span><span class="grow wrap">優先選銀行自己的 App，通知裡通常有金額。</span></div>
         <div class="row"><span class="emoji">⚠️</span><span class="grow wrap">LINE 的圖文通知常常只有一行摘要，沒有金額就讀不到。</span></div>
-        <div class="row"><span class="emoji">🔒</span><span class="grow wrap">手機鎖定時打不開囤囤帳，那段時間的通知不會記到。</span></div>
-        <div class="row"><span class="emoji">☝️</span><span class="grow wrap">同一家銀行只選一個來源，App 和 LINE 都選會記兩次。</span></div>
+        <div class="row"><span class="emoji">📶</span><span class="grow wrap">送出時需要網路。帳目會在你打開囤囤帳時出現，日期是收到通知的時間。</span></div>
+        <div class="row"><span class="emoji">☝️</span><span class="grow wrap">同一家銀行只選一個來源，App 和 LINE 都選可能會記兩次。</span></div>
       </div>
       <button class="btn block" @click="step = 4">下一步</button>
     </template>
@@ -244,4 +300,6 @@ textarea { width: 100%; box-sizing: border-box; border: 1px solid var(--border);
 .result { margin-top: 12px; }
 .result p { margin: 4px 0 0; }
 .link { border: 0; background: transparent; color: var(--accent); padding: 8px 4px; font-size: 0.875rem; }
+.code { margin: 6px 4px 0; font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.card p { margin: 4px 0 0; }
 </style>

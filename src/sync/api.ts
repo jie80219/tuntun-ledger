@@ -87,6 +87,10 @@ export function makeApi(base = SYNC_URL, fetcher: typeof fetch = (...a) => fetch
     push: (c: Credentials, ops: PushOp[]) => call<{ results: PushResult[] }>('POST', `books/${c.bookId}/push`, c, { ops }),
     leave: (c: Credentials) => call('POST', `books/${c.bookId}/leave`, c, {}),
     remove: (c: Credentials, memberId: string) => call('DELETE', `books/${c.bookId}/members/${memberId}`, c),
+    createInbox: (b: { id: string; token: string; code: string; pub: string }) => call('POST', 'inboxes', undefined, b),
+    inboxPull: (b: { id: string; token: string }, after: number) => call<{ items: Array<{ seq: number; at: number; ct: string }>; more: boolean }>('GET', `inboxes/${b.id}/pull?after=${after}`, { memberId: b.id, token: b.token }),
+    inboxAck: (b: { id: string; token: string }, upto: number) => call('POST', `inboxes/${b.id}/ack`, { memberId: b.id, token: b.token }, { upto }),
+    inboxDelete: (b: { id: string; token: string }) => call('DELETE', `inboxes/${b.id}`, { memberId: b.id, token: b.token }),
     dissolve: (c: Credentials) => call('DELETE', `books/${c.bookId}`, c),
   }
 }

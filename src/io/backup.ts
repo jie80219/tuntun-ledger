@@ -18,12 +18,15 @@ export interface Backup {
 /** 屬於哪本帳本；fxRates、meta、assets 不分帳本 */
 const bookOf = (t: TableName, row: Record<string, any>): string | undefined => (t === 'books' ? row.id : row.bookId)
 
+/** 收件匣的私鑰只屬於這支手機：不放進備份，還原時也不能弄丟，否則捷徑會送不到 */
+const isLocal = (t: TableName, row: Record<string, any>) => t === 'meta' && row.key === 'inbox'
+
 /** 共用帳本不在備份裡：還原舊檔會把大家的帳蓋掉，換手機請用復原碼 */
 export async function exportBackup(d: LedgerDB = defaultDb): Promise<Backup> {
   const tables: Backup['tables'] = {}
   await d.transaction('r', [...TABLES.map((t) => d.table(t)), d.shares], async () => {
     const shared = new Set((await d.shares.toArray()).map((s) => s.bookId))
-    for (const t of TABLES) tables[t] = (await d.table(t).toArray()).filter((r) => !shared.has(bookOf(t, r) ?? ''))
+    for (const t of TABLES) tables[t] = (await d.table(t).toArray()).filter((r) => !shared.has(bookOf(t, r) ?? '') && !isLocal(t, r))
   })
   return { app: BACKUP_APP, schemaVersion: SCHEMA_VERSION, exportedAt: new Date().toISOString(), tables }
 }
@@ -55,11 +58,11 @@ export async function importBackup(
     const shared = new Set((await d.shares.toArray()).map((s) => s.bookId))
     for (const t of TABLES) {
       // 備份檔不能動到正在共用的帳本
-      const rows = ((b.tables[t] ?? []) as Array<Record<string, any>>).filter((r) => !shared.has(bookOf(t, r) ?? ''))
+      const rows = ((b.tables[t] ?? []) as Array<Record<string, any>>).filter((r) => !shared.has(bookOf(t, r) ?? '') && !isLocal(t, r))
       if (t === 'transactions') rows.forEach((r) => scopeInvoiceKey(r as never))
       const table = d.table(t)
       if (mode === 'overwrite') {
-        const keep = shared.size ? (await table.toArray()).filter((r) => shared.has(bookOf(t, r) ?? '')) : []
+        const keep = (await table.toArray()).filter((r) => shared.has(bookOf(t, r) ?? '') || isLocal(t, r))
         await table.clear()
         await table.bulkAdd(keep)
         await table.bulkAdd(rows)

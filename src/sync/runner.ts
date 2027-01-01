@@ -1,5 +1,6 @@
 import { liveQuery } from 'dexie'
 import { db } from '../db/schema'
+import { pullInbox } from '../io/inbox'
 import { useUi } from '../stores/ui'
 import { SYNCED, syncBook } from './engine'
 import { syncAvailable } from './api'
@@ -10,6 +11,7 @@ let again = false
 
 async function run() {
   const ui = useUi()
+  await pullInbox(ui).catch((e) => console.error('[inbox]', e))
   for (const s of await db.shares.toArray()) {
     const name = (await db.books.get(s.bookId))?.name
     if ((await syncBook(s.bookId)) === 'detached') ui.notify(`「${name}」已停止共用，帳目留在這支手機`)
@@ -38,6 +40,7 @@ export function syncNow(): Promise<void> {
 /** 開 App、回到前景、恢復網路、帳目有變動，以及畫面開著時定期同步 */
 export function startSync() {
   if (!syncAvailable) return
+  syncNow()
   let timer: ReturnType<typeof setTimeout> | undefined
   // 沒有共用帳本時只看一張空表，不會連線
   liveQuery(async () => {

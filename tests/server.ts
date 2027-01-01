@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import initSqlJs from 'sql.js'
 import { handle, type Database, type Env } from '../server/src/index'
 import { makeApi } from '../src/sync/api'
@@ -7,7 +7,7 @@ import { makeApi } from '../src/sync/api'
 export async function makeServer() {
   const SQL = await initSqlJs()
   const raw = new SQL.Database()
-  raw.run(readFileSync('server/migrations/0001_init.sql', 'utf8'))
+  for (const f of readdirSync('server/migrations').sort()) raw.run(readFileSync(`server/migrations/${f}`, 'utf8'))
   const stmt = (sql: string, args: any[] = []): any => ({
     bind: (...v: unknown[]) => stmt(sql, v),
     exec() {

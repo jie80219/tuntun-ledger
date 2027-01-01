@@ -1,16 +1,11 @@
 // 共用帳本的中繼站（Cloudflare Worker + D1）。
-// 只負責成員資格、版本比對和轉送密文，看不到任何帳目內容。
+// 共用帳本只負責成員資格、版本比對和轉送密文，看不到任何帳目內容。
+// 通知收件匣見 inbox.ts。
 
-interface Stmt {
-  bind(...v: unknown[]): Stmt
-  first<T = Record<string, unknown>>(): Promise<T | null>
-  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>
-  run(): Promise<{ meta: { changes: number } }>
-}
-export interface Database {
-  prepare(sql: string): Stmt
-  batch(s: Stmt[]): Promise<Array<{ meta: { changes: number } }>>
-}
+import { ENTITY_ID, fail, HttpError, INVITE_ID, SECRET, sha256, str, UUID, type Database } from './common'
+import { createInbox, inboxRoute, notify, NOTIFY_TEXT } from './inbox'
+
+export type { Database } from './common'
 export interface Env {
   DB: Database
   ALLOWED_ORIGINS?: string
@@ -25,29 +20,6 @@ const MAX_ENTITIES = 50_000
 const NEW_BOOKS_PER_DAY = 200 // 免費額度的保護
 const INVITE_TTL = 24 * 3600_000
 const TYPES = ['book', 'account', 'category', 'tx', 'member', 'settle']
-
-class HttpError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-  ) {
-    super(code)
-  }
-}
-const fail = (status: number, code: string): never => {
-  throw new HttpError(status, code)
-}
-
-const str = (v: unknown, re: RegExp): string => (typeof v === 'string' && re.test(v) ? v : fail(400, 'bad_request'))
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const SECRET = /^[\w-]{43}$/ // 256-bit base64url
-const INVITE_ID = /^[\w-]{16}$/
-const ENTITY_ID = /^[\w:.-]{1,80}$/
-
-async function sha256(s: string) {
-  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
-  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
-}
 
 interface Member {
   id: string
@@ -199,6 +171,9 @@ async function route(req: Request, env: Env, now: number): Promise<unknown> {
   const at = `${req.method} ${path.slice(1).map((p, i) => (i % 2 ? ':id' : p)).join('/')}`
   if (at === 'POST books') return createBook(db, body, now)
   if (req.method === 'POST' && path[1] === 'invites' && path[2] === 'redeem') return redeem(db, body, now)
+  if (at === 'POST notify') return notify(db, body, now)
+  if (at === 'POST inboxes') return createInbox(db, body, now)
+  if (path[1] === 'inboxes' && path[2]) return inboxRoute(req, db, path, body, url)
   if (path[1] !== 'books' || !path[2]) fail(404, 'not_found')
 
   const bookId = str(path[2], UUID)
@@ -263,7 +238,9 @@ export async function handle(req: Request, env: Env, now = Date.now()): Promise<
   } catch (e) {
     const known = e instanceof HttpError
     if (!known) console.error('[sync]', (e as Error).message)
-    return new Response(JSON.stringify({ error: known ? e.code : 'server_error' }), { status: known ? e.status : 500, headers })
+    const code = known ? e.code : 'server_error'
+    const message = new URL(req.url).pathname === '/v1/notify' ? NOTIFY_TEXT[code] ?? '囤囤帳暫時收不到通知，這筆請手動補上' : undefined
+    return new Response(JSON.stringify({ error: code, message }), { status: known ? e.status : 500, headers })
   }
 }
 
