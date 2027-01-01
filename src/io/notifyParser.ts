@@ -19,6 +19,8 @@ export interface ParsedNotify {
   reversal?: boolean
   /** 股票交割，需要證券帳戶才能記成轉帳 */
   settlement?: boolean
+  /** 支付工具餘額提領回銀行 */
+  walletOut?: boolean
   /** 轉帳、提款另收的手續費 */
   fee?: number
   /** 通知來自 LINE Pay 等支付工具 */
@@ -103,6 +105,8 @@ export function matchRuleCategory(
 const isCardPayment = (t: string) =>
   (/信用卡(?:款|費|帳款|帳單|繳款)|卡費|卡款/.test(t) && /扣繳|扣款|繳款|繳費|繳納|已繳|轉帳/.test(t)) || (/信用卡/.test(t) && /收到.{0,8}繳款/.test(t))
 const isWithdrawal = (t: string) => /提款|提領|領現/.test(t)
+/** 支付工具的餘額提領是轉回銀行，不是領現金 */
+const isWalletOut = (t: string) => isWithdrawal(t) && PAY.test(t) && !/ATM|無卡|領現/i.test(t)
 const isCashDeposit = (t: string) => /存現|(?:ATM|現金|無摺).{0,8}存[入款]/i.test(t)
 const isTopUp = (t: string) => /儲值|加值/.test(t)
 const isSettlement = (t: string) => /交割/.test(t)
@@ -280,6 +284,7 @@ export function parseNotifyText(
   let outKind = kind
   let unnamedTransfer = false
   let ambiguous = false
+  let walletOut = false
   if (cardPayment) {
     const cards = live.filter((a) => a.type === 'credit')
     acc = findAccount(texts, accounts, MONEY_TYPES, true)
@@ -300,6 +305,11 @@ export function parseNotifyText(
     to = findAccount(texts, accounts, ['ewallet'], true)
     const others = accounts.filter((a) => a.id !== to?.id)
     acc = findAccount(texts, others, /信用卡|刷卡/.test(text) ? ['credit'] : ['bank'], true) ?? findAccount(texts, others, ['bank', 'credit'], true)
+  } else if (kind === 'transfer' && isWalletOut(text)) {
+    walletOut = true
+    acc = findAccount(texts, accounts, ['ewallet'], true)
+    const banks = live.filter((a) => a.type === 'bank')
+    to = findAccount(texts, banks, ['bank'], true) ?? (banks.length === 1 ? banks[0] : undefined)
   } else if (kind === 'transfer') {
     let rest = text
     if (isWithdrawal(text)) to = live.find((a) => a.type === 'cash')
@@ -342,6 +352,6 @@ export function parseNotifyText(
 
   return {
     ...base, kind: outKind, accountId: ambiguous ? undefined : acc?.id, toAccountId: to?.id,
-    cardPayment, unnamedTransfer, ambiguous, fee, walletBalance: /餘額(?:付款|支付|扣)|帳戶(?:付款|餘額)|使用.{0,6}帳戶/.test(text), note, categoryId,
+    cardPayment, walletOut, unnamedTransfer, ambiguous, fee, walletBalance: /餘額(?:付款|支付|扣)|帳戶(?:付款|餘額)|使用.{0,6}帳戶/.test(text), note, categoryId,
   }
 }

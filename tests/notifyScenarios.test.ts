@@ -78,6 +78,10 @@ describe('通知情境', () => {
     ['LINE Pay消費200元，點數折抵50元，實付150元', '−L150'],
     ['LINE Pay付款 折抵50元 付款金額150元', '−L150'],
     ['LINE Pay退款100元至國泰信用卡', '＋卡100'],
+    // 支付工具提領是轉回銀行，不是領現金
+    ['LINE Pay\n提領完成\nNT$500\n提領帳戶 玉山銀行\n手續費 NT$15', '→L玉500 −L15'],
+    ['玉山銀行 入帳通知 LINE Pay 提領 轉入NT$500元', '→L玉500'],
+    ['LINE Pay提領500元成功', '補'],
     // 其他
     ['玉山銀行股票交割扣款35000元', '補'],
     ['玉山銀行薪資入帳52000元', '＋玉52000'],
@@ -102,6 +106,12 @@ describe('多個通知來源', () => {
     expect((await run('國泰信用卡消費120元')).status).toBe('skipped')
     await run('LINE Pay餘額付款60元')
     expect(await show()).toBe('−卡120 −L60')
+  })
+  it('LINE Pay 提領沒寫銀行時用綁定的帳戶，再和銀行入帳合併', async () => {
+    await setPayLinks('b', { L: '玉' })
+    await run('LINE Pay提領500元成功')
+    expect((await run('玉山銀行轉入500元')).status).toBe('skipped')
+    expect(await show()).toBe('→L玉500')
   })
   it.each([['LINE Pay付款成功120元', '國泰信用卡消費120元'], ['國泰信用卡消費120元', 'LINE Pay付款成功120元']])('沒設定綁定時也會合併到實際扣款的卡片', async (a, b) => {
     await run(a)

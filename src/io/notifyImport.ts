@@ -89,10 +89,14 @@ async function plan(text: string, bookId: string, hint: string, now = Date.now()
   if (p.settlement && !(p.accountId && p.toAccountId)) return stop('incomplete', '股票交割需要銀行和證券帳戶，請先新增證券帳戶')
 
   let acc = accounts.find((a) => a.id === p.accountId)
-  const to = accounts.find((a) => a.id === p.toAccountId)
+  let to = accounts.find((a) => a.id === p.toAccountId)
   const links = await getPayLinks(bookId)
   const linked = (id?: string) => accounts.find((a) => a.id === links[id ?? ''] && !a.archived)
   let note = p.note
+  if (p.walletOut && !to) {
+    to = linked(acc?.id)
+    if (to?.type !== 'bank') return stop('incomplete', '認不出提領到哪個銀行帳戶，請補上')
+  }
   // 支付工具綁卡或綁銀行時，錢是從綁定的帳戶出去
   if (acc?.type === 'ewallet' && p.viaPay && p.kind !== 'transfer' && !p.walletBalance && !/收款|好友|轉帳/.test(flat)) {
     const real = linked(acc.id)
