@@ -90,7 +90,7 @@ const FOREIGN = CURRENCIES.filter((c) => c.code !== 'TWD').map((c) => {
 function extractAmount(text: string): { amount?: number; currency?: string } {
   // 先遮罩卡號、帳號、日期、時間、額度與餘額，避免誤判成金額
   const cleaned = text
-    .replace(/(?:卡號|末四碼|後四碼|末4碼|後4碼|尾數|帳號)[^\d\n]{0,4}[\d*Xx-]{3,}/g, ' ')
+    .replace(/(?:卡號|末四碼|後四碼|末4碼|後4碼|末碼|尾數|帳號)[^\d\n]{0,4}[\d*Xx-]{3,}/g, ' ')
     .replace(/\*{2,}\d{3,4}/g, ' ')
     .replace(DATE, ' ')
     .replace(new RegExp(TIME, 'g'), ' ')
@@ -157,7 +157,7 @@ function findAccount(texts: string[], accounts: Account[], prefer: Account['type
   const preferred = accounts.filter((a) => prefer.includes(a.type))
   // 帳戶名稱寫了末四碼時，用末四碼分辨同銀行的多張卡
   for (const t of texts)
-    for (const m of t.matchAll(/(?:末四碼|後四碼|末4碼|後4碼|尾數|\*)[^\d\n]{0,4}(\d{4})(?!\d)/g)) {
+    for (const m of t.matchAll(/(?:末四碼|後四碼|末4碼|後4碼|末碼|尾數|\*)[^\d\n]{0,4}(\d{4})(?!\d)/g)) {
       const hit = preferred.find((a) => !a.archived && a.name.includes(m[1]))
       if (hit) return hit
     }
@@ -220,7 +220,7 @@ export function parseNotifyText(
       }
     acc = findAccount(hint ? [hint, rest] : [rest], accounts.filter((a) => a.id !== to?.id), MONEY_TYPES)
   } else {
-    const byCard = /信用卡|刷卡|消費|退刷|刷退|卡號|末四碼/.test(text) && !/金融卡|Debit/i.test(text)
+    const byCard = /信用卡|刷卡|消費|退刷|刷退|卡號|末四碼|末碼/.test(text) && !/金融卡|Debit/i.test(text)
     acc = findAccount(texts, accounts, byCard ? ['credit'] : MONEY_TYPES)
   }
 

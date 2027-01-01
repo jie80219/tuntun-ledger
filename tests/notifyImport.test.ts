@@ -100,6 +100,15 @@ describe('通知直接記帳', () => {
     const list = [...accounts, account({ id: 'card2', name: '國泰 5678', type: 'credit' })]
     expect(parseNotifyText('國泰信用卡末四碼5678消費100元', list, []).accountId).toBe('card2')
   })
+  it('永豐 LINE 刷卡通知：用「末碼」分辨卡片', () => {
+    const text = '永豐銀行\n幣別：新台幣\n金額：TWD$ 78\n商店：測試商店\n末碼：5678(正卡)\n時間：2027-01-01 20:55:32\n實際商店名稱及消費金額請以信用卡帳單列示為準，本記錄僅供參考。'
+    const list = [
+      account({ id: 'bank', name: '永豐銀行' }),
+      account({ id: 'other', name: '永豐 大戶卡', type: 'credit' }),
+      account({ id: 'mine', name: '永豐 5678', type: 'credit' }),
+    ]
+    expect(parseNotifyText(text, list, [])).toMatchObject({ kind: 'expense', amount: 78, date: '2027-01-01', time: '20:55', accountId: 'mine', note: '測試商店' })
+  })
   it('多則用 === 分隔', () => {
     expect(splitNotifications('a 1\n===\nb\n===\n')).toEqual(['a 1', 'b'])
   })
