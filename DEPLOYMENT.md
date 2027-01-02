@@ -13,10 +13,12 @@ sudo useradd --system --shell /usr/sbin/nologin tuntun
 sudo install -m 755 tuntun-server /usr/local/bin/
 sudo install -m 644 tuntun.service /etc/systemd/system/
 sudo install -m 600 /dev/null /etc/tuntun.env
-printf 'TUNTUN_TOKEN=%s\nTUNTUN_ORIGIN=https://jie80219.github.io\n' "$(openssl rand -hex 32)" | sudo tee /etc/tuntun.env >/dev/null
+printf 'TUNTUN_TOKEN=%s\nTUNTUN_ORIGIN=https://你的前端網域\n' "$(openssl rand -hex 32)" | sudo tee /etc/tuntun.env >/dev/null
 sudo systemctl daemon-reload && sudo systemctl enable --now tuntun
 curl http://127.0.0.1:8080/healthz
 ```
+
+`TUNTUN_ORIGIN` 填你實際打開 App 的網域，全部小寫、不含路徑，例如 `https://0xkamel.github.io`。填錯時 App 會顯示連不上伺服器。
 
 3. 安裝 Caddy，`/etc/caddy/Caddyfile` 內容如下，再執行 `sudo systemctl reload caddy`：
 
