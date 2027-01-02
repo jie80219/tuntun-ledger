@@ -7,7 +7,8 @@ workers_dev = true
 enabled = false
 
 [vars]
-ALLOWED_ORIGINS = "https://jie80219.github.io"
+# 帳號改名：新網址在前。舊網址保留到手機帳目搬完，之後要移除
+ALLOWED_ORIGINS = "https://0xkamel.github.io,https://jie80219.github.io"
 
 [[d1_databases]]
 binding = "DB"

@@ -2,7 +2,7 @@
 
 打開就能記的記帳網頁 App。不用註冊、離線可用，帳目只存在你的裝置。
 
-**[立即試用 → jie80219.github.io/tuntun-ledger](https://jie80219.github.io/tuntun-ledger/)**
+**[立即試用 → 0xkamel.github.io/tuntun-ledger](https://0xkamel.github.io/tuntun-ledger/)**
 
 <p>
   <img src="docs/screenshots/home.png" width="250" alt="首頁：本月收支與每日明細">
