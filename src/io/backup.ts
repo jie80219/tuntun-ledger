@@ -19,7 +19,7 @@ export interface Backup {
 const bookOf = (t: TableName, row: Record<string, any>): string | undefined => (t === 'books' ? row.id : row.bookId)
 
 /** 收件匣的私鑰只屬於這支手機：不放進備份，還原時也不能弄丟，否則捷徑會送不到 */
-const isLocal = (t: TableName, row: Record<string, any>) => t === 'meta' && row.key === 'inbox'
+const isLocal = (t: TableName, row: Record<string, any>) => t === 'meta' && (row.key === 'inbox' || row.key === 'autoLog')
 
 /** 共用帳本不在備份裡：還原舊檔會把大家的帳蓋掉，換手機請用復原碼 */
 export async function exportBackup(d: LedgerDB = defaultDb): Promise<Backup> {

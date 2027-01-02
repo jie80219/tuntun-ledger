@@ -15,6 +15,7 @@ import { applyPicks, BANK_IDS, findOwn, formatLast4, parseLast4, PAYS } from '..
 import { getPayLinks, previewNotification, setPayLinks, type Preview } from '../io/notifyImport'
 import { BANKS } from '../icons'
 import CatIcon from '../components/CatIcon.vue'
+import NotifyLog from '../components/NotifyLog.vue'
 import TopBar from '../components/TopBar.vue'
 
 const ui = useUi()
@@ -178,6 +179,7 @@ function finish() {
           </select>
         </div>
       </div>
+      <NotifyLog v-if="inbox" />
       <h2>你用哪些銀行？</h2>
       <p class="help">收到通知時，會依銀行名稱和末四碼記到對的帳戶。已經有的帳戶不會重複建立。</p>
       <div class="chips">
@@ -253,11 +255,12 @@ function finish() {
         <b>{{ inbox?.testedAt ? '✅ 捷徑已連上' : '⏳ 等待測試…' }}</b>
         <p v-if="inbox?.lastAt" class="small muted">上次收到：{{ when(inbox.lastAt) }}</p>
       </div>
+      <NotifyLog />
       <div class="list">
         <div class="row"><span class="emoji">✅</span><span class="grow wrap">優先選銀行自己的 App，通知裡通常有金額。</span></div>
         <div class="row"><span class="emoji">⚠️</span><span class="grow wrap">LINE 的圖文通知常常只有一行摘要，沒有金額就讀不到。</span></div>
         <div class="row"><span class="emoji">📶</span><span class="grow wrap">送出時需要網路。帳目會在你打開囤囤帳時出現，日期是收到通知的時間。</span></div>
-        <div class="row"><span class="emoji">☝️</span><span class="grow wrap">同一家銀行只選一個來源，App 和 LINE 都選可能會記兩次。</span></div>
+        <div class="row"><span class="emoji">☝️</span><span class="grow wrap">同一家銀行只選一個來源，App 和 LINE 的內容不同時可能會記兩次。</span></div>
       </div>
       <button class="btn block" @click="step = 4">下一步</button>
     </template>

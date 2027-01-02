@@ -4,7 +4,7 @@ import { fromB64, randomB64, toB64 } from '../sync/crypto'
 import { errorText, makeApi, SyncError, type Api } from '../sync/api'
 import type { useUi } from '../stores/ui'
 import { autoBook } from './autoBook'
-import { importAll } from './notifyImport'
+import { addLog, importAll } from './notifyImport'
 
 /** 通知收件匣：捷徑在背景投遞，App 打開時取回來記帳。私鑰只在這支手機 */
 export interface Inbox {
@@ -84,6 +84,7 @@ export async function pullInbox(ui: Ui, remote: Api = api): Promise<number> {
           note = await open(box, it.ct)
         } catch (e) {
           console.error('[inbox] 無法解密', e)
+          await addLog({ at: it.at, text: '', status: 'incomplete', message: '收到一則通知但無法解密，請重新連線捷徑' })
         }
         if (note?.test) {
           await patch(box.id, { testedAt: it.at })

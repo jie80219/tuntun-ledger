@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '../src/db/schema'
-import { importNotification, splitNotifications } from '../src/io/notifyImport'
+import { getLog, importAll, importNotification, splitNotifications } from '../src/io/notifyImport'
 import { parseNotifyText } from '../src/io/notifyParser'
 import { account, credit } from './helpers'
 
@@ -108,6 +108,22 @@ describe('通知直接記帳', () => {
       account({ id: 'mine', name: '永豐 5678', type: 'credit' }),
     ]
     expect(parseNotifyText(text, list, [])).toMatchObject({ kind: 'expense', amount: 78, date: '2027-01-01', time: '20:55', accountId: 'mine', note: '測試商店' })
+  })
+  it('永豐真實通知：警語不干擾，App 與 LINE 各一則只記一筆', async () => {
+    await db.accounts.bulkAdd([account({ id: 'sino', name: '永豐' }), account({ id: 'sport', name: '永豐 Green/Sport', type: 'credit' })])
+    const msg = '永豐貴賓您好，末四碼4501感謝01/01 11:29刷卡台幣27元，商店名稱:WEMO SCOOTER，實際商店名稱請以信用卡帳單列示為準。謹慎理財信用至上循環利率'
+    expect((await run('永豐大咖\n永豐大咖\n\n' + msg + '6.75%-15%，預借現金手續費3.5%+100元，繳款截止日請見帳單')).status).toBe('saved')
+    expect((await run('LINE\n永豐銀行\n\n' + msg + '...')).status).toBe('skipped')
+    expect(await all()).toMatchObject([{ kind: 'expense', accountId: 'sport', amount: 27, time: '11:29', note: 'WEMO SCOOTER' }])
+  })
+  it('LinePayMoney 這種沒有空格的帳戶名稱也認得', async () => {
+    await db.accounts.bulkAdd([account({ id: 'lp', name: 'LinePayMoney', type: 'ewallet' }), account({ id: 'first', name: '一銀' })])
+    await run('LINE Pay Money 提領 NT$500元 至第一銀行')
+    expect(await all()).toMatchObject([{ kind: 'transfer', accountId: 'lp', toAccountId: 'first', amount: 500 }])
+  })
+  it('略過的通知也留下紀錄和原因', async () => {
+    await importAll('國泰信用卡刷卡失敗 NT$500元', 'b')
+    expect((await getLog())[0]).toMatchObject({ status: 'skipped', message: expect.stringContaining('不是已完成') })
   })
   it('多則用 === 分隔', () => {
     expect(splitNotifications('a 1\n===\nb\n===\n')).toEqual(['a 1', 'b'])

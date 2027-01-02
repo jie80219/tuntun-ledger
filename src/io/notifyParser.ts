@@ -41,7 +41,7 @@ const BANK_ALIASES: Array<[RegExp, string[]]> = [
   [/富邦|Costco|J卡/i, ['富邦', 'J卡']],
   [/永豐|大戶|幣倍|DAWHO/i, ['永豐', '大戶', 'DAWHO']],
   [/LINE\s*Bank|連線銀行/i, ['LINE Bank', '連線']],
-  [/LINE\s*Pay/i, ['LINE Pay']],
+  [/LINE\s*Pay/i, ['LINE Pay', 'LinePay']],
   [/街口/i, ['街口']],
   [/聯邦|吉鶴/i, ['聯邦', '吉鶴']],
   [/兆豐/i, ['兆豐']],
@@ -257,6 +257,10 @@ function isOtherPerson(seg: string, to: Account): boolean {
 
 const MONEY_TYPES: Account['type'][] = ['bank', 'ewallet', 'cash']
 
+/** 全形轉半形，並去掉刷卡通知結尾的固定警語（含帳單、手續費、截止等字，會干擾判斷） */
+export const cleanNotifyText = (raw: string) =>
+  raw.normalize('NFKC').replace(/(?:實際商店名稱|謹慎理財|循環利率)[\s\S]*$/, '').trim()
+
 /** 解析銀行／信用卡／LINE Pay 通知文字；hint 是捷徑指定的帳戶或銀行名稱 */
 export function parseNotifyText(
   raw: string,
@@ -265,7 +269,7 @@ export function parseNotifyText(
   categories?: Category[],
   hint = '',
 ): ParsedNotify {
-  const text = raw.normalize('NFKC').trim() // 全形數字、符號轉半形
+  const text = cleanNotifyText(raw)
   const kind = detectKind(text)
   const { amount, currency } = extractAmount(text)
   const date = extractDate(text)

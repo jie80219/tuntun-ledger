@@ -6,7 +6,7 @@ import { addDays, today } from '../domain/dates'
 import { getRate } from '../domain/fx'
 import { convert, formatMoney, toMinor } from '../domain/money'
 import { runScheduler } from '../domain/scheduler'
-import { parseNotifyText, type ParsedNotify } from './notifyParser'
+import { cleanNotifyText, parseNotifyText, type ParsedNotify } from './notifyParser'
 import { getRules } from './rules'
 
 export interface ImportResult {
@@ -67,6 +67,19 @@ export const removeTodo = (bookId: string, id: string) =>
     await setMeta(todoKey(bookId), (await getTodos(bookId)).filter((t) => t.id !== id))
   })
 
+// ---- 最近收到的通知和處理結果；沒記到帳時看得出卡在哪一步。只留在這支手機
+export interface AutoLog {
+  at: number
+  text: string
+  status: ImportResult['status']
+  message: string
+}
+export const LOG_KEY = 'autoLog'
+const LOG_MAX = 20
+export const getLog = () => getMeta<AutoLog[]>(LOG_KEY, [])
+export const addLog = (entry: AutoLog) =>
+  db.transaction('rw', db.meta, async () => setMeta(LOG_KEY, [entry, ...(await getLog())].slice(0, LOG_MAX)))
+
 interface Plan {
   p: ParsedNotify
   acc: Account
@@ -78,7 +91,7 @@ interface Plan {
 /** 判讀通知但不寫入；回傳 ImportResult 代表不用記或資料不足 */
 async function plan(text: string, bookId: string, hint: string, now = Date.now()): Promise<Plan | ImportResult> {
   const stop = (status: ImportResult['status'], message: string): ImportResult => ({ status, message, text })
-  const flat = text.normalize('NFKC')
+  const flat = cleanNotifyText(text)
   if (!TRANSACTION.test(flat) || NOT_DONE.test(flat)) return stop('skipped', '這則通知不是已完成的交易，沒有記帳')
 
   const accounts = await db.accounts.where('bookId').equals(bookId).sortBy('sortOrder')
@@ -171,6 +184,7 @@ export async function importAll(raw: string, bookId: string, hint = '', now?: nu
       r = { status: 'incomplete', message: '記帳失敗，請手動補上', text: t }
     }
     results.push(r)
+    await addLog({ at: now ?? Date.now(), text: t, status: r.status, message: r.message })
     if (r.status === 'incomplete') added.push(await addTodo(bookId, r, hint))
   }
   return { results, added }
@@ -201,7 +215,11 @@ export async function importNotification(raw: string, bookId: string, hint = '',
 
   // 來源：p 支付工具、w 支付工具的餘額付款（銀行不會再通知）、t 沒寫對象的轉帳、b 其他
   const source = p.viaPay ? (p.walletBalance ? 'w' : 'p') : p.unnamedTransfer && kind === 'expense' ? 't' : 'b'
-  const key = `n:${bookId}:${source}:${hash(hint + '\n' + text)}`
+  // 有時間和店名就用交易內容當鍵：銀行 App 和 LINE 各發一則同樣的通知，只會記一筆
+  const same = p.time && p.note
+    ? [kind, acc.id, to?.id, p.currency, p.amount, date, p.time, p.note].join('|')
+    : hint + '\n' + cleanNotifyText(text)
+  const key = `n:${bookId}:${source}:${hash(same)}`
   const sourceOf = (t: Transaction) => t.autoKey?.split(':')[2]
   // 有交易時間的通知內容不會重複；沒有時間的可能是同店同額的另一筆，只擋短時間內的重送
   const tx = makeTx({ ...r.tx, autoKey: p.time ? key : `${key}:${now}` })
@@ -210,8 +228,8 @@ export async function importNotification(raw: string, bookId: string, hint = '',
   const within = (t: Transaction, ms: number) => !!t.autoKey?.startsWith('n:') && Math.abs(at(t) - at(tx)) <= ms
 
   return db.transaction('rw', db.transactions, db.accounts, async () => {
-    const same = await db.transactions.where('autoKey').startsWith(key).toArray()
-    if (same.some((t) => p.time || Math.abs(now - t.createdAt) < DUP_MS)) return done('skipped', '這則通知已經記過了')
+    const seen = await db.transactions.where('autoKey').startsWith(key).toArray()
+    if (seen.some((t) => p.time || Math.abs(now - t.createdAt) < DUP_MS)) return done('skipped', '這則通知已經記過了')
 
     const nearby = await db.transactions.where('[bookId+date]').between([bookId, addDays(date, -3)], [bookId, addDays(date, 3)], true, true).toArray()
 
