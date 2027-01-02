@@ -109,6 +109,7 @@ const { share } = useShare()
       <RouterLink to="/settings/data" class="row">
         <span class="emoji">💾</span><span class="grow">備份、匯出與發票匯入<div class="sub">{{ backupAge === null ? '尚未備份' : `上次備份 ${backupAge} 天前` }}</div></span><span class="chev">›</span>
       </RouterLink>
+      <RouterLink to="/server" class="row"><span class="emoji">🗄️</span><span class="grow">我的伺服器<div class="sub">連接自己架設的帳務伺服器（選用）</div></span><span class="chev">›</span></RouterLink>
     </div>
 
     <div class="section-label">外觀</div>

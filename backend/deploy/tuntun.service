@@ -1,0 +1,24 @@
+[Unit]
+Description=TunTun ledger server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tuntun
+EnvironmentFile=/etc/tuntun.env
+Environment=TUNTUN_DB=/var/lib/tuntun/tuntun.db
+ExecStart=/usr/local/bin/tuntun-server
+StateDirectory=tuntun
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+MemoryMax=128M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

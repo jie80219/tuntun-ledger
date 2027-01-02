@@ -24,6 +24,7 @@ export const router = createRouter({
     { path: '/settings/data', component: () => import('../views/DataView.vue') },
     { path: '/settings/rules', component: () => import('../views/RulesView.vue') },
     { path: '/settings/auto', component: () => import('../views/AutoSetupView.vue') },
+    { path: '/server', component: () => import('../views/ServerView.vue') },
     { path: '/share', component: () => import('../views/ShareView.vue') },
     { path: '/join/:code?', component: () => import('../views/JoinView.vue') },
     { path: '/debts', component: () => import('../views/DebtsView.vue') },
