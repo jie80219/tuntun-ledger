@@ -1,0 +1,7 @@
+external_id,account_id,kind,amount_minor,currency,occurred_at,posted_on,merchant
+mix-001,card-demo,card_purchase,60,TWD,2027-01-04T09:00:00+08:00,2027-01-05,示範咖啡
+mix-002,card-demo,card_purchase,60,TWD,2027-01-04T09:00:00+08:00,2027-01-05,示範咖啡
+mix-003,card-demo,card_refund,50,TWD,2027-01-05T10:00:00+08:00,2027-01-06,示範餐廳
+mix-004,card-demo,card_purchase,12.5,TWD,2027-01-05T11:00:00+08:00,2027-01-06,金額格式錯誤
+mix-005,card-unknown,card_purchase,100,TWD,2027-01-05T12:00:00+08:00,2027-01-06,未知帳戶
+mix-006,card-demo,card_purchase,999,USD,2027-01-05T13:00:00+08:00,2027-01-06,Demo Store

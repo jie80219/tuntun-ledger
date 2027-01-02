@@ -1,0 +1,4 @@
+# 前端與 API 都由同一個程式提供，所以整個網域轉給它即可
+ledger.example.com {
+  reverse_proxy 127.0.0.1:8080
+}

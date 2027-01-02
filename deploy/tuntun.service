@@ -1,18 +1,18 @@
 [Unit]
-Description=TunTun ledger server
+Description=TunTun auto ledger
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=tuntun
 EnvironmentFile=/etc/tuntun.env
-Environment=TUNTUN_DB=/var/lib/tuntun/tuntun.db
-ExecStart=/usr/local/bin/tuntun-server
+Environment=TUNTUN_DB=/var/lib/tuntun/tuntun.db TUNTUN_WEB=/opt/tuntun/web TUNTUN_ADDR=127.0.0.1:8080
+ExecStart=/opt/tuntun/tuntun-server
 StateDirectory=tuntun
 StateDirectoryMode=0700
 UMask=0077
 Restart=on-failure
-MemoryMax=128M
+MemoryMax=200M
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

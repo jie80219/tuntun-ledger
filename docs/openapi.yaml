@@ -1,0 +1,194 @@
+openapi: 3.0.3
+info:
+  title: 囤囤自動帳 API
+  version: 0.2.0
+  description: |
+    金額是最小貨幣單位的整數，輸入一律為正數，方向由 kind 決定。時間為含時區的 RFC 3339。
+    使用者以 Cookie 登入，寫入需附 `X-Requested-With: tuntun`。捷徑裝置以 Bearer 權杖登入，只能呼叫 POST /events。
+    重送相同 Idempotency-Key 與內容時回覆第一次的結果；內容不同回 409。
+servers: [{ url: /api/v1 }]
+security: [{ cookie: [] }]
+components:
+  securitySchemes:
+    cookie: { type: apiKey, in: cookie, name: __Host-tuntun, description: 開發模式的名稱為 tuntun }
+    device: { type: http, scheme: bearer }
+  parameters:
+    Key: { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 8, maxLength: 100 } }
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+  responses:
+    Ok: { description: 成功, content: { application/json: { schema: { type: object } } } }
+    List: { description: 清單, content: { application/json: { schema: { type: array, items: { type: object } } } } }
+    Error:
+      description: 400 缺標頭、401 未登入、403 無權限、404 找不到、409 衝突、413 太大、422 內容不正確、429 太頻繁
+      content: { application/json: { schema: { type: object, properties: { error: { type: string } } } } }
+  schemas:
+    Transaction:
+      type: object
+      required: [kind, account_id, amount_minor, currency, occurred_at]
+      properties:
+        kind: { type: string, enum: [card_purchase, card_refund, card_payment, expense, income, transfer, withdrawal] }
+        account_id: { type: string, description: 轉帳、提款與繳卡費為轉出帳戶 }
+        counter_account_id: { type: string, description: 轉帳、提款與繳卡費的轉入帳戶 }
+        category_id: { type: string }
+        amount_minor: { type: integer, format: int64, minimum: 1, maximum: 1000000000000 }
+        fee_minor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, example: TWD }
+        occurred_at: { type: string, format: date-time }
+        posted_on: { type: string, format: date }
+        merchant: { type: string, maxLength: 100 }
+        note: { type: string, maxLength: 500 }
+        reference: { type: string, description: 跨來源共同的交易參考碼 }
+        related_id: { type: string, description: 退款的原交易 }
+    Event:
+      type: object
+      required: [source, external_id]
+      description: 缺少金額、時間、帳戶、種類或幣別時回 202 並建立待確認事項，不會補值
+      properties:
+        source: { type: string, enum: [shortcut] }
+        external_id: { type: string, maxLength: 200 }
+        status: { type: string, enum: [pending] }
+        account_id: { type: string }
+        counter_account_id: { type: string }
+        kind: { type: string }
+        amount_minor: { type: integer, format: int64 }
+        fee_minor: { type: integer, format: int64 }
+        currency: { type: string }
+        occurred_at: { type: string, format: date-time }
+        merchant: { type: string }
+        note: { type: string }
+        reference: { type: string }
+paths:
+  /session:
+    get: { summary: 檢查登入, responses: { '200': { $ref: '#/components/responses/Ok' }, '401': { $ref: '#/components/responses/Error' } } }
+    post:
+      summary: 登入
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [secret], properties: { secret: { type: string } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '401': { $ref: '#/components/responses/Error' } }
+    delete: { summary: 登出, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /accounts:
+    get: { summary: 帳戶、帳本推算值與最近快照, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post:
+      summary: 新增帳戶
+      parameters: [{ $ref: '#/components/parameters/Key' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, type]
+              properties:
+                id: { type: string, pattern: '^[A-Za-z0-9_-]{1,40}$' }
+                name: { type: string, maxLength: 50 }
+                type: { type: string, enum: [bank, cash, card, investment] }
+                opening_balance_minor: { type: integer, format: int64, description: 資產為正，信用卡欠款為負 }
+                opening_at: { type: string, format: date-time }
+      responses: { '201': { $ref: '#/components/responses/Ok' }, '409': { $ref: '#/components/responses/Error' } }
+  /categories:
+    get: { summary: 收支分類, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /transactions:
+    get:
+      summary: 查詢交易，新到舊
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, posted, cancelled, merged] } }
+        - { name: account_id, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: before, in: query, description: '上一頁最後一筆的「occurred_at,seq」', schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 200, default: 50 } }
+      responses: { '200': { $ref: '#/components/responses/List' } }
+    post:
+      summary: 手動新增，直接入帳
+      parameters: [{ $ref: '#/components/parameters/Key' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Transaction' } } } }
+      responses: { '201': { $ref: '#/components/responses/Ok' }, '422': { $ref: '#/components/responses/Error' } }
+  /transactions/{id}:
+    get: { summary: 明細、來源、分錄、相關交易與處理紀錄, parameters: [{ $ref: '#/components/parameters/Id' }], responses: { '200': { $ref: '#/components/responses/Ok' }, '404': { $ref: '#/components/responses/Error' } } }
+  /transactions/{id}/{action}:
+    post:
+      summary: 確認入帳、取消、沖銷、改分類、拆分來源
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: action, in: path, required: true, schema: { type: string, enum: [confirm, cancel, reverse, category, split] } }
+        - $ref: '#/components/parameters/Key'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                posted_on: { type: string, format: date, description: confirm 必填 }
+                category_id: { type: string, description: category 必填 }
+                source_event_id: { type: string, description: split 必填 }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { $ref: '#/components/responses/Error' } }
+  /events:
+    post:
+      summary: 送出捷徑事件；Idempotency-Key 選填，external_id 本身已可防重複
+      security: [{ device: [] }, { cookie: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Event' } } } }
+      responses:
+        '200': { description: 已收過相同事件 }
+        '201': { $ref: '#/components/responses/Ok' }
+        '202': { description: 已保存，缺少欄位待補 }
+        '409': { $ref: '#/components/responses/Error' }
+  /imports/preview:
+    post:
+      summary: 預覽 CSV（UTF-8，5 MiB 以內），不寫入帳務
+      requestBody: { required: true, content: { text/csv: { schema: { type: string } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '422': { $ref: '#/components/responses/Error' } }
+  /imports/{id}/rows:
+    get:
+      summary: 預覽的每一列與原因，每頁 100 筆
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: class, in: query, schema: { type: string, enum: [new, match, duplicate, review, error] } }
+        - { name: after, in: query, description: 上一頁最後的列號, schema: { type: integer } }
+      responses: { '200': { $ref: '#/components/responses/List' } }
+  /imports/commit:
+    post:
+      summary: 確認寫入；預覽後帳務有變動時回 409
+      parameters: [{ $ref: '#/components/parameters/Key' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [import_id], properties: { import_id: { type: string } } } } } }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { $ref: '#/components/responses/Error' } }
+  /reviews:
+    get: { summary: 待確認事項與候選交易, responses: { '200': { $ref: '#/components/responses/List' } } }
+  /reviews/{id}/resolve:
+    post:
+      summary: 處理待確認事項
+      parameters: [{ $ref: '#/components/parameters/Id' }, { $ref: '#/components/parameters/Key' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [pair, separate, complete, dismiss], description: match 用 pair／separate；refund 用 pair；incomplete 用 complete／dismiss；其餘用 dismiss }
+                transaction_id: { type: string, description: pair 的對象 }
+                fields: { $ref: '#/components/schemas/Event' }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '409': { $ref: '#/components/responses/Error' } }
+  /balances:
+    get: { summary: 同 GET /accounts, responses: { '200': { $ref: '#/components/responses/List' } } }
+    post:
+      summary: 登錄實際餘額快照；有差額時建立待確認事項，不改帳本
+      parameters: [{ $ref: '#/components/parameters/Key' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [account_id, balance_minor, as_of], properties: { account_id: { type: string }, balance_minor: { type: integer, format: int64 }, as_of: { type: string, format: date-time } } } } } }
+      responses: { '201': { $ref: '#/components/responses/Ok' } }
+  /summary:
+    get: { summary: 淨資產、當月收支、卡債、可動用額與待處理數, parameters: [{ name: month, in: query, schema: { type: string, example: 2027-01 } }], responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /sync/status:
+    get: { summary: 資料版本、最近來源時間、平衡檢查與裝置, responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /devices:
+    post:
+      summary: 建立裝置權杖，明文只回覆這一次
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name], properties: { name: { type: string } } } } } }
+      responses: { '201': { $ref: '#/components/responses/Ok' } }
+  /devices/{id}/revoke:
+    post: { summary: 撤銷權杖, parameters: [{ $ref: '#/components/parameters/Id' }], responses: { '200': { $ref: '#/components/responses/Ok' } } }
+  /export.csv:
+    get: { summary: 匯出交易, responses: { '200': { description: CSV, content: { text/csv: { schema: { type: string } } } } } }

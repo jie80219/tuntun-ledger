@@ -27,8 +27,7 @@
 - 個人帳本只存在瀏覽器的 IndexedDB，沒有帳號，也沒有使用追蹤。
 - 共用帳本（選用）會在手機上用 AES-256-GCM 加密後，經過 `server/` 的中繼站（Cloudflare Worker + D1）同步給成員；中繼站沒有金鑰，看得到的只有成員數、更新時間和資料大小。沒加入共用帳本就不會連線。
 - 通知自動記帳（選用）：iPhone 捷徑先在手機上略過聊天和驗證碼，再把付款通知用 HTTPS 送到同一個中繼站。中繼站收到後立刻用手機的公鑰加密，不保存明文；手機取走就刪除，最多留 30 天。
-- 我的伺服器（選用）：可以連接自己架設的 Rust 後端，帳目存在你的主機，和手機裡的帳本分開。見 [DEPLOYMENT.md](DEPLOYMENT.md)。
-- 除了以上三項，連網只用來下載 App 和查詢匯率，不會送出帳目。
+- 除了以上兩項，連網只用來下載 App 和查詢匯率，不會送出帳目。
 - 換手機或清除瀏覽器資料前，請到「設定 → 資料」下載備份檔；共用帳本不在備份裡，要另外存好復原碼。
 - **iPhone 請先加到主畫面再開始記**：Safari 和主畫面版的資料是分開的，搬移要靠備份檔。
 
@@ -59,3 +58,22 @@ npx wrangler deploy                         # 把網址填進 .env.production �
 ```
 
 沒設定 `VITE_SYNC_URL` 時，App 不會顯示共用功能。
+
+## 囤囤自動帳（開發中）
+
+另一個獨立的 App：把捷徑、匯入明細與手動記帳整合成一本複式帳，資料存在自己的主機。規格見 [Finance-SPEC.md](Finance-SPEC.md)，進度見 [STATUS.md](STATUS.md)。目前只有合成資料，沒有連接任何銀行。
+
+需要 Node.js 20 以上與 Rust stable：
+
+```bash
+npm ci && npm run build:auto
+(cd backend && cargo build --release)
+cp .env.example .env               # 填入 TUNTUN_SECRET
+set -a; . ./.env; set +a
+backend/target/release/tuntun-server seed-demo   # 建立示範帳戶（選用）
+backend/target/release/tuntun-server             # 開啟 http://127.0.0.1:8080
+```
+
+登入後到「設定 → 送出模擬捷徑」，再匯入 `fixtures/statement-demo.csv`，可以看到待入帳轉為已入帳。
+
+其他文件：[架構](ARCHITECTURE.md)、[資料庫](DATABASE.md)、[API](API.md)、[測試](TESTING.md)、[安全](SECURITY.md)、[部署](DEPLOYMENT.md)、[任務](TASKS.md)。

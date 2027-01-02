@@ -1,8 +1,8 @@
-name: Backend
+name: Auto ledger
 
 on:
   push:
-    paths: ['backend/**', '.github/workflows/backend.yml']
+    paths: ['backend/**', 'frontend/**', 'fixtures/**', 'deploy/**', 'src/**', 'tests/**', 'package*.json', '.github/workflows/backend.yml']
   workflow_dispatch:
 
 permissions:
@@ -12,17 +12,32 @@ jobs:
   check:
     # 與 Debian 12 的 glibc 相容
     runs-on: ubuntu-22.04
-    defaults:
-      run:
-        working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build:auto
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
       - run: cargo fmt --check
+        working-directory: backend
       - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: backend
       - run: cargo test --locked
+        working-directory: backend
       - run: cargo build --locked --release
+        working-directory: backend
+      - name: 打包
+        run: |
+          mkdir -p out/web
+          cp backend/target/release/tuntun-server deploy/tuntun.service out/
+          cp -r frontend/dist/. out/web/
+          tar czf tuntun-linux-x64.tar.gz -C out .
       - uses: actions/upload-artifact@v4
         with:
-          name: tuntun-server-linux-x64
-          path: backend/target/release/tuntun-server
+          name: tuntun-linux-x64
+          path: tuntun-linux-x64.tar.gz

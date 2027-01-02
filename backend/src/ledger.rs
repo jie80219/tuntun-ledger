@@ -1,451 +1,558 @@
-//! 記帳核心：複式分錄、冪等寫入、沖銷。不依賴 HTTP。
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+//! 複式記帳核心：欄位檢查、分錄、入帳、沖銷、改分類。
+use crate::{
+    db::{audit, random_hex},
+    error::{conflict, invalid, not_found, Result},
+};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::path::Path;
+use serde_json::json;
+use sqlx::SqliteConnection;
+use std::collections::HashMap;
 
-/// 單筆上限。遠低於 i64 與 JavaScript 安全整數，加總不會失真。
+/// 單筆上限，遠低於 i64 與 JavaScript 安全整數，加總不會失真
 pub const MAX_AMOUNT: i64 = 1_000_000_000_000;
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
 
-#[derive(Debug)]
-pub enum Error {
-    Invalid(&'static str),
-    NotFound(&'static str),
-    Conflict(&'static str),
-    Db(rusqlite::Error),
+/// 事件、CSV 與手動輸入共用的欄位。缺少的欄位保持 None，不補假值。
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Input {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counter_account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub category_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount_minor: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee_minor: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub posted_on: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merchant: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub related_id: Option<String>,
 }
-impl From<rusqlite::Error> for Error {
-    fn from(e: rusqlite::Error) -> Self {
-        Error::Db(e)
+impl Input {
+    pub fn missing(&self) -> Vec<&'static str> {
+        [
+            ("kind", self.kind.is_none()),
+            ("account_id", self.account_id.is_none()),
+            ("amount_minor", self.amount_minor.is_none()),
+            ("currency", self.currency.is_none()),
+            ("occurred_at", self.occurred_at.is_none()),
+        ]
+        .into_iter()
+        .filter_map(|(n, m)| m.then_some(n))
+        .collect()
     }
 }
-pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Serialize)]
-pub struct Balance {
-    pub currency: String,
-    pub amount: i64,
-}
-#[derive(Serialize)]
-pub struct Account {
+#[derive(Clone, sqlx::FromRow)]
+pub struct Txn {
     pub id: String,
-    pub name: String,
     pub kind: String,
-    pub currency: Option<String>,
-    pub archived: bool,
-    pub balances: Vec<Balance>,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NewAccount {
-    pub name: String,
-    pub kind: String,
-    #[serde(default)]
-    pub currency: Option<String>,
-    /// 借方為正：存款填正數，信用卡欠款填負數
-    #[serde(default)]
-    pub opening_balance: i64,
-    #[serde(default)]
-    pub opening_date: Option<String>,
-}
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-pub struct Line {
+    pub status: String,
     pub account_id: String,
-    pub amount: i64,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NewEntry {
-    pub date: String,
+    pub counter_account_id: Option<String>,
+    pub category_id: Option<String>,
+    pub amount_minor: i64,
+    pub fee_minor: i64,
     pub currency: String,
-    #[serde(default)]
+    pub occurred_at: String,
+    pub tz: String,
+    pub trade_date: String,
+    pub posted_on: Option<String>,
+    pub merchant: String,
+    pub merchant_key: String,
     pub note: String,
-    pub lines: Vec<Line>,
-}
-#[derive(Serialize)]
-pub struct Entry {
-    pub seq: i64,
-    pub id: String,
-    pub date: String,
-    pub currency: String,
-    pub note: String,
-    pub reverses: Option<String>,
+    pub reference: Option<String>,
+    pub related_id: Option<String>,
     pub reversed_by: Option<String>,
-    pub lines: Vec<Line>,
-}
-#[derive(Serialize)]
-pub struct Check {
-    pub ok: bool,
-    pub entries: i64,
-    pub bad_entries: i64,
-    pub sqlite: String,
+    pub posted_by_event: Option<String>,
 }
 
-/// 冪等寫入的結果；replayed 表示沒有重寫，回傳的是第一次的結果
-pub struct Written {
-    pub body: String,
-    pub replayed: bool,
+pub type AccountTypes = HashMap<String, String>;
+pub async fn account_types(c: &mut SqliteConnection) -> Result<AccountTypes> {
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, type FROM accounts")
+        .fetch_all(c)
+        .await?;
+    Ok(rows.into_iter().collect())
 }
 
-pub struct Ledger {
-    conn: Connection,
+pub struct When {
+    pub utc: String,
+    pub tz: String,
+    pub date: String,
+}
+pub fn parse_when(s: &str) -> Result<When> {
+    let Ok(t) = DateTime::parse_from_rfc3339(s) else {
+        return invalid("時間需含日期、時間與時區，例如 2027-01-02T12:30:00+08:00");
+    };
+    Ok(When {
+        utc: t
+            .with_timezone(&Utc)
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string(),
+        tz: t.format("%:z").to_string(),
+        date: t.format("%Y-%m-%d").to_string(),
+    })
+}
+pub fn check_date(s: &str) -> Result<()> {
+    match NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        Ok(d) if d.format("%Y-%m-%d").to_string() == s => Ok(()),
+        _ => invalid("日期格式需為 YYYY-MM-DD"),
+    }
+}
+/// 商家比對用：全形轉半形、忽略大小寫與符號
+pub fn merchant_key(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            _ => c,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
-impl Ledger {
-    pub fn open(path: &Path) -> Result<Self> {
-        Self::init(Connection::open(path)?)
+/// 檢查欄位並組成尚未寫入的交易
+pub fn draft(types: &AccountTypes, i: &Input) -> Result<Txn> {
+    let missing = i.missing();
+    if !missing.is_empty() {
+        return invalid(format!("缺少欄位：{}", missing.join("、")));
     }
-    pub fn in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+    let (kind, account_id, currency) = (
+        i.kind.clone().unwrap_or_default(),
+        i.account_id.clone().unwrap_or_default(),
+        i.currency.clone().unwrap_or_default(),
+    );
+    let amount = i.amount_minor.unwrap_or_default();
+    let fee = i.fee_minor.unwrap_or(0);
+    if !(1..=MAX_AMOUNT).contains(&amount) {
+        return invalid("金額需為正整數（最小貨幣單位），且不可超過上限");
     }
-
-    fn init(mut conn: Connection) -> Result<Self> {
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        // synchronous=FULL：WAL 下 NORMAL 可能在斷電時遺失最後幾筆已回應成功的帳
-        conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
-             PRAGMA cache_size=-4096; PRAGMA journal_size_limit=8388608;",
-        )?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: usize = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > MIGRATIONS.len() {
-            return Err(Error::Conflict("資料庫版本比程式新，請更新程式"));
+    if !(0..=MAX_AMOUNT).contains(&fee) {
+        return invalid("手續費不可為負數，且不可超過上限");
+    }
+    if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_uppercase()) {
+        return invalid("幣別需為 3 個大寫字母");
+    }
+    let Some(ty) = types.get(&account_id).map(String::as_str) else {
+        return invalid(format!("找不到帳戶：{account_id}"));
+    };
+    let counter = match &i.counter_account_id {
+        None => None,
+        Some(id) => match types.get(id) {
+            Some(t) => Some(t.as_str()),
+            None => return invalid(format!("找不到對方帳戶：{id}")),
+        },
+    };
+    let money = |t: &str| matches!(t, "bank" | "cash");
+    let ok = match kind.as_str() {
+        "card_purchase" | "card_refund" => ty == "card" && counter.is_none(),
+        "expense" | "income" => money(ty) && counter.is_none(),
+        "card_payment" => money(ty) && counter == Some("card"),
+        "withdrawal" => ty == "bank" && counter == Some("cash"),
+        "transfer" => {
+            ty != "card"
+                && counter.is_some_and(|t| t != "card")
+                && i.counter_account_id.as_deref() != Some(&account_id)
         }
-        for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
-            tx.execute_batch(sql)?;
-            tx.pragma_update(None, "user_version", i + 1)?;
-        }
-        tx.commit()?;
-        Ok(Self { conn })
+        _ => return invalid(format!("不支援的交易種類：{kind}")),
+    };
+    if !ok {
+        return invalid(match kind.as_str() {
+            "card_purchase" | "card_refund" => "刷卡與退款的帳戶需為信用卡，且沒有對方帳戶",
+            "expense" | "income" => "支出與收入的帳戶需為銀行或現金，且沒有對方帳戶",
+            "card_payment" => "繳卡費需由銀行或現金帳戶，繳到信用卡（counter_account_id）",
+            "withdrawal" => "提款需由銀行帳戶，提到現金帳戶（counter_account_id）",
+            _ => "轉帳需在兩個不同的非信用卡帳戶之間（counter_account_id）",
+        });
     }
-
-    pub fn create_account(&mut self, key: &str, new: &NewAccount) -> Result<Written> {
-        self.once(key, "account", new, |tx| {
-            let name = new.name.trim();
-            if name.is_empty() || name.chars().count() > 50 {
-                return Err(Error::Invalid("名稱需為 1 到 50 個字"));
-            }
-            let real = matches!(new.kind.as_str(), "asset" | "liability");
-            if !real && !matches!(new.kind.as_str(), "income" | "expense") {
-                return Err(Error::Invalid("帳戶類型不正確"));
-            }
-            match &new.currency {
-                Some(c) if real => valid_currency(c)?,
-                None if !real => {}
-                _ => return Err(Error::Invalid("資產與負債必須有幣別，分類則不可指定幣別")),
-            }
-            if !real && new.opening_balance != 0 {
-                return Err(Error::Invalid("分類不能有期初餘額"));
-            }
-            let dup: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM accounts WHERE kind=?1 AND name=?2 AND currency IS ?3)",
-                params![new.kind, name, new.currency],
-                |r| r.get(0),
-            )?;
-            if dup {
-                return Err(Error::Conflict("已有同名的帳戶或分類"));
-            }
-            let id = new_id(tx)?;
-            tx.execute(
-                "INSERT INTO accounts (id,name,kind,currency) VALUES (?1,?2,?3,?4)",
-                params![id, name, new.kind, new.currency],
-            )?;
-            if new.opening_balance != 0 {
-                let date = new
-                    .opening_date
-                    .clone()
-                    .ok_or(Error::Invalid("期初餘額需要日期"))?;
-                let amount = new.opening_balance;
-                valid_amount(amount)?;
-                let entry = NewEntry {
-                    date,
-                    currency: new.currency.clone().unwrap_or_default(),
-                    note: "期初餘額".into(),
-                    lines: vec![
-                        Line {
-                            account_id: id.clone(),
-                            amount,
-                        },
-                        Line {
-                            account_id: "opening".into(),
-                            amount: -amount,
-                        },
-                    ],
-                };
-                insert_entry(tx, &entry, None)?;
-            }
-            Ok(serde_json::json!({ "id": id }))
-        })
+    if fee > 0 && counter.is_none() {
+        return invalid("只有提款、轉帳與繳卡費可以填手續費");
     }
-
-    pub fn create_entry(&mut self, key: &str, new: &NewEntry) -> Result<Written> {
-        self.once(key, "entry", new, |tx| {
-            let id = insert_entry(tx, new, None)?;
-            Ok(serde_json::json!({ "id": id }))
-        })
+    if counter.is_some() && i.category_id.is_some() {
+        return invalid("提款、轉帳與繳卡費不需要分類");
     }
+    if i.related_id.is_some() && kind != "card_refund" {
+        return invalid("只有退款可以關聯原交易");
+    }
+    if let Some(d) = &i.posted_on {
+        check_date(d)?;
+    }
+    let text = |v: &Option<String>| v.as_deref().unwrap_or("").trim().to_owned();
+    let (merchant, note) = (text(&i.merchant), text(&i.note));
+    if merchant.chars().count() > 100 || note.chars().count() > 500 {
+        return invalid("商家最多 100 個字，備註最多 500 個字");
+    }
+    let when = parse_when(i.occurred_at.as_deref().unwrap_or_default())?;
+    Ok(Txn {
+        id: random_hex(16),
+        kind,
+        status: "pending".into(),
+        account_id,
+        counter_account_id: i.counter_account_id.clone(),
+        category_id: i.category_id.clone(),
+        amount_minor: amount,
+        fee_minor: fee,
+        currency,
+        occurred_at: when.utc,
+        tz: when.tz,
+        trade_date: when.date,
+        posted_on: i.posted_on.clone(),
+        merchant_key: merchant_key(&merchant),
+        merchant,
+        note,
+        reference: Some(text(&i.reference)).filter(|r| !r.is_empty()),
+        related_id: i.related_id.clone(),
+        reversed_by: None,
+        posted_by_event: None,
+    })
+}
 
-    /// 帳目不可修改或刪除；要更正就寫一筆相反的分錄
-    pub fn reverse(&mut self, key: &str, id: &str) -> Result<Written> {
-        self.once(key, "reverse", &id, |tx| {
-            let old = load_entries(tx, "WHERE e.id = ?1", params![id])?
-                .pop()
-                .ok_or(Error::NotFound("找不到這筆帳"))?;
-            if old.reverses.is_some() {
-                return Err(Error::Conflict("沖銷紀錄不能再沖銷"));
+pub async fn load(c: &mut SqliteConnection, id: &str) -> Result<Txn> {
+    match sqlx::query_as("SELECT * FROM transactions WHERE id=?")
+        .bind(id)
+        .fetch_optional(c)
+        .await?
+    {
+        Some(t) => Ok(t),
+        None => not_found("找不到這筆交易"),
+    }
+}
+
+/// 寫入待入帳交易。分類依序採用：指定、同商家上次的分類、未分類。
+pub async fn insert(c: &mut SqliteConnection, t: &mut Txn) -> Result<()> {
+    let side = match t.kind.as_str() {
+        "card_purchase" | "card_refund" | "expense" => Some("expense"),
+        "income" => Some("income"),
+        _ => None,
+    };
+    if let Some(side) = side {
+        if let Some(cat) = &t.category_id {
+            let ok: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM categories WHERE id=? AND kind=?)")
+                    .bind(cat)
+                    .bind(side)
+                    .fetch_one(&mut *c)
+                    .await?;
+            if !ok {
+                return invalid("找不到分類，或分類與收支方向不符");
             }
-            if old.reversed_by.is_some() {
-                return Err(Error::Conflict("這筆帳已經沖銷過了"));
-            }
-            let entry = NewEntry {
-                date: old.date,
-                currency: old.currency,
-                note: old.note,
-                lines: old
-                    .lines
-                    .into_iter()
-                    .map(|l| Line {
-                        amount: -l.amount,
-                        ..l
-                    })
-                    .collect(),
-            };
-            let id = insert_entry(tx, &entry, Some(id))?;
-            Ok(serde_json::json!({ "id": id }))
-        })
-    }
-
-    pub fn accounts(&self) -> Result<Vec<Account>> {
-        let mut out: Vec<Account> = self
-            .conn
-            .prepare(
-                "SELECT id,name,kind,currency,archived FROM accounts ORDER BY created_at, rowid",
-            )?
-            .query_map([], |r| {
-                Ok(Account {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    kind: r.get(2)?,
-                    currency: r.get(3)?,
-                    archived: r.get(4)?,
-                    balances: vec![],
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut q = self.conn.prepare(
-            "SELECT p.account_id, e.currency, sum(p.amount) FROM postings p
-             JOIN entries e ON e.id = p.entry_id GROUP BY 1, 2 ORDER BY 1, 2",
-        )?;
-        let mut rows = q.query([])?;
-        while let Some(r) = rows.next()? {
-            let id: String = r.get(0)?;
-            if let Some(a) = out.iter_mut().find(|a| a.id == id) {
-                a.balances.push(Balance {
-                    currency: r.get(1)?,
-                    amount: r.get(2)?,
-                });
-            }
-        }
-        Ok(out)
-    }
-
-    /// 新到舊；before 傳上一頁最後一筆的 seq
-    pub fn entries(&self, before: Option<i64>, limit: u32) -> Result<Vec<Entry>> {
-        load_entries(
-            &self.conn,
-            "WHERE e.seq < ?1 ORDER BY e.seq DESC LIMIT ?2",
-            params![before.unwrap_or(i64::MAX), limit.clamp(1, 200)],
-        )
-    }
-
-    pub fn check(&self) -> Result<Check> {
-        let sqlite: String = self
-            .conn
-            .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
-        let (entries, bad_entries) = self.conn.query_row(
-            "SELECT count(*), ifnull(sum(posted = 0 OR n < 2 OR total <> 0), 0) FROM
-             (SELECT e.posted, count(p.id) n, ifnull(sum(p.amount), 1) total
-              FROM entries e LEFT JOIN postings p ON p.entry_id = e.id GROUP BY e.id)",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        Ok(Check {
-            ok: sqlite == "ok" && bad_entries == 0,
-            entries,
-            bad_entries,
-            sqlite,
-        })
-    }
-
-    /// 寫入與冪等紀錄在同一個交易：失敗時兩者都不會留下，可用同一把 key 重試
-    fn once<B: Serialize>(
-        &mut self,
-        key: &str,
-        op: &str,
-        body: &B,
-        write: impl FnOnce(&Transaction) -> Result<serde_json::Value>,
-    ) -> Result<Written> {
-        if key.len() < 16 || key.len() > 100 || !key.bytes().all(|b| b.is_ascii_graphic()) {
-            return Err(Error::Invalid(
-                "Idempotency-Key 需為 16 到 100 個英數字或符號",
-            ));
-        }
-        let json = serde_json::to_string(body).map_err(|_| Error::Invalid("內容格式不正確"))?;
-        let hash = hex(&Sha256::digest(format!("{op}\n{json}")));
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let seen: Option<(String, String)> = tx
-            .query_row(
-                "SELECT request_hash, response FROM idempotency WHERE key = ?1",
-                [key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((old, body)) = seen {
-            return if old == hash {
-                Ok(Written {
-                    body,
-                    replayed: true,
-                })
+        } else {
+            let fallback = if side == "income" {
+                "inc-none"
             } else {
-                Err(Error::Conflict("這個 Idempotency-Key 已用於不同的內容"))
+                "exp-none"
             };
+            let known: Option<String> = if t.merchant_key.is_empty() {
+                None
+            } else {
+                sqlx::query_scalar(
+                    "SELECT t.category_id FROM transactions t JOIN categories g ON g.id=t.category_id
+                     WHERE t.merchant_key=? AND g.kind=? AND t.category_id NOT IN ('exp-none','inc-none')
+                       AND t.status IN ('pending','posted') ORDER BY t.seq DESC LIMIT 1",
+                )
+                .bind(&t.merchant_key)
+                .bind(side)
+                .fetch_optional(&mut *c)
+                .await?
+            };
+            t.category_id = Some(known.unwrap_or_else(|| fallback.into()));
         }
-        let body = write(&tx)?.to_string();
-        tx.execute(
-            "INSERT INTO idempotency (key, request_hash, response) VALUES (?1,?2,?3)",
-            params![key, hash, body],
-        )?;
-        tx.commit()?;
-        Ok(Written {
-            body,
-            replayed: false,
-        })
     }
-}
-
-/// 線上備份：服務執行中也能取得一致的快照
-pub fn backup(from: &Path, to: &Path) -> Result<()> {
-    if to.exists() {
-        return Err(Error::Conflict("備份檔已存在，不會覆寫"));
-    }
-    let src = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut dst = Connection::open(to)?;
-    rusqlite::backup::Backup::new(&src, &mut dst)?.run_to_completion(
-        256,
-        std::time::Duration::from_millis(5),
-        None,
-    )?;
+    sqlx::query(
+        "INSERT INTO transactions (id,kind,account_id,counter_account_id,category_id,amount_minor,fee_minor,currency,
+         occurred_at,tz,trade_date,posted_on,merchant,merchant_key,note,reference,related_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(&t.id)
+    .bind(&t.kind)
+    .bind(&t.account_id)
+    .bind(&t.counter_account_id)
+    .bind(&t.category_id)
+    .bind(t.amount_minor)
+    .bind(t.fee_minor)
+    .bind(&t.currency)
+    .bind(&t.occurred_at)
+    .bind(&t.tz)
+    .bind(&t.trade_date)
+    .bind(&t.posted_on)
+    .bind(&t.merchant)
+    .bind(&t.merchant_key)
+    .bind(&t.note)
+    .bind(&t.reference)
+    .bind(&t.related_id)
+    .execute(c)
+    .await?;
     Ok(())
 }
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+/// 帳戶或分類，以及借正貸負的金額
+type Entry = (Option<String>, Option<String>, i64);
 
-fn insert_entry(tx: &Transaction, new: &NewEntry, reverses: Option<&str>) -> Result<String> {
-    valid_currency(&new.currency)?;
-    let date_ok: bool = tx.query_row("SELECT date(?1) IS ?1", [&new.date], |r| r.get(0))?;
-    if !date_ok || new.date.len() != 10 {
-        return Err(Error::Invalid("日期格式需為 YYYY-MM-DD"));
-    }
-    if new.note.chars().count() > 500 {
-        return Err(Error::Invalid("備註最多 500 個字"));
-    }
-    if new.lines.len() < 2 || new.lines.len() > 50 {
-        return Err(Error::Invalid("分錄需為 2 到 50 行"));
-    }
-    let mut sum = 0i64;
-    for line in &new.lines {
-        valid_amount(line.amount)?;
-        sum += line.amount; // 50 × MAX_AMOUNT，不會溢位
-        let (currency, archived): (Option<String>, bool) = tx
-            .query_row(
-                "SELECT currency, archived FROM accounts WHERE id = ?1",
-                [&line.account_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or(Error::Invalid("找不到帳戶或分類"))?;
-        if currency.is_some_and(|c| c != new.currency) {
-            return Err(Error::Invalid("帳戶幣別和這筆帳不同"));
-        }
-        if archived && reverses.is_none() {
-            return Err(Error::Invalid("帳戶已封存"));
+fn entries(t: &Txn) -> Vec<Entry> {
+    let (a, f) = (t.amount_minor, t.fee_minor);
+    let acct = |n| (Some(t.account_id.clone()), None, n);
+    let cat = |n| (None, t.category_id.clone(), n);
+    match t.kind.as_str() {
+        "card_purchase" | "expense" => vec![cat(a), acct(-a)],
+        "card_refund" | "income" => vec![acct(a), cat(-a)],
+        _ => {
+            let mut v = vec![(t.counter_account_id.clone(), None, a), acct(-(a + f))];
+            if f > 0 {
+                v.push((None, Some("exp-fee".into()), f));
+            }
+            v
         }
     }
-    if sum != 0 {
-        return Err(Error::Invalid("借貸不平衡"));
-    }
-    let id = new_id(tx)?;
-    tx.execute(
-        "INSERT INTO entries (id,date,currency,note,reverses) VALUES (?1,?2,?3,?4,?5)",
-        params![id, new.date, new.currency, new.note, reverses],
-    )?;
-    for line in &new.lines {
-        tx.execute(
-            "INSERT INTO postings (entry_id,account_id,amount) VALUES (?1,?2,?3)",
-            params![id, line.account_id, line.amount],
-        )?;
-    }
-    tx.execute("UPDATE entries SET posted = 1 WHERE id = ?1", [&id])?;
-    Ok(id)
 }
 
-fn load_entries(c: &Connection, tail: &str, p: impl rusqlite::Params) -> Result<Vec<Entry>> {
-    let sql = format!(
-        "SELECT e.seq,e.id,e.date,e.currency,e.note,e.reverses,
-         (SELECT id FROM entries r WHERE r.reverses = e.id) FROM entries e {tail}"
-    );
-    let mut out: Vec<Entry> = c
-        .prepare(&sql)?
-        .query_map(p, |r| {
-            Ok(Entry {
-                seq: r.get(0)?,
-                id: r.get(1)?,
-                date: r.get(2)?,
-                currency: r.get(3)?,
-                note: r.get(4)?,
-                reverses: r.get(5)?,
-                reversed_by: r.get(6)?,
-                lines: vec![],
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut q =
-        c.prepare("SELECT account_id, amount FROM postings WHERE entry_id = ?1 ORDER BY id")?;
-    for e in &mut out {
-        e.lines = q
-            .query_map([&e.id], |r| {
-                Ok(Line {
-                    account_id: r.get(0)?,
-                    amount: r.get(1)?,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+async fn write_entries(
+    c: &mut SqliteConnection,
+    id: &str,
+    posted_on: &str,
+    event: Option<&str>,
+    lines: &[Entry],
+) -> Result<()> {
+    for (account, category, amount) in lines {
+        sqlx::query("INSERT INTO ledger_entries (transaction_id,account_id,category_id,amount_minor) VALUES (?,?,?,?)")
+            .bind(id)
+            .bind(account)
+            .bind(category)
+            .bind(amount)
+            .execute(&mut *c)
+            .await?;
     }
-    Ok(out)
+    sqlx::query(
+        "UPDATE transactions SET status='posted', posted_on=?, posted_by_event=? WHERE id=?",
+    )
+    .bind(posted_on)
+    .bind(event)
+    .bind(id)
+    .execute(c)
+    .await?;
+    Ok(())
 }
 
-fn new_id(tx: &Transaction) -> Result<String> {
-    Ok(tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?)
-}
-fn valid_currency(c: &str) -> Result<()> {
-    if c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase()) {
-        Ok(())
-    } else {
-        Err(Error::Invalid("幣別需為 3 個大寫字母"))
+/// 待入帳轉為正式入帳
+pub async fn post(
+    c: &mut SqliteConnection,
+    id: &str,
+    posted_on: &str,
+    event: Option<&str>,
+) -> Result<()> {
+    check_date(posted_on)?;
+    let t = load(c, id).await?;
+    if t.status != "pending" {
+        return conflict("只有待入帳的交易可以入帳");
     }
-}
-fn valid_amount(a: i64) -> Result<()> {
-    if a != 0 && (-MAX_AMOUNT..=MAX_AMOUNT).contains(&a) {
-        Ok(())
-    } else {
-        Err(Error::Invalid("金額不可為 0，且不可超過上限"))
+    if t.currency != "TWD" {
+        return invalid("目前只支援 TWD 入帳，其他幣別會保留待確認");
     }
+    write_entries(c, id, posted_on, event, &entries(&t)).await
+}
+
+/// 檢查並取得退款的原交易
+pub async fn refund_origin(c: &mut SqliteConnection, refund: &Txn, origin: &str) -> Result<Txn> {
+    let o = load(c, origin).await?;
+    if o.kind != "card_purchase"
+        || o.status != "posted"
+        || o.reversed_by.is_some()
+        || o.account_id != refund.account_id
+        || o.currency != refund.currency
+    {
+        return invalid("退款需關聯同一張卡、已入帳且未沖銷的刷卡交易");
+    }
+    let used: i64 = sqlx::query_scalar(
+        "SELECT ifnull(sum(amount_minor),0) FROM transactions WHERE related_id=? AND kind='card_refund'
+         AND status IN ('pending','posted') AND reversed_by IS NULL AND id<>?",
+    )
+    .bind(origin)
+    .bind(&refund.id)
+    .fetch_one(c)
+    .await?;
+    if used + refund.amount_minor > o.amount_minor {
+        return invalid("退款總額超過原交易金額");
+    }
+    Ok(o)
+}
+
+/// 建立由系統產生、立即入帳的交易（期初、沖銷、改分類）
+async fn derived(
+    c: &mut SqliteConnection,
+    base: &Txn,
+    kind: &str,
+    note: &str,
+    lines: &[Entry],
+) -> Result<String> {
+    let mut t = base.clone();
+    t.id = random_hex(16);
+    t.kind = kind.into();
+    t.note = note.into();
+    t.reference = None;
+    t.related_id = (kind != "opening").then(|| base.id.clone());
+    let date = base.posted_on.clone().unwrap_or(base.trade_date.clone());
+    insert(c, &mut t).await?;
+    write_entries(c, &t.id, &date, None, lines).await?;
+    Ok(t.id)
+}
+
+pub async fn opening(
+    c: &mut SqliteConnection,
+    account: &str,
+    balance: i64,
+    at: &str,
+) -> Result<()> {
+    if balance == 0 {
+        return Ok(());
+    }
+    if !(-MAX_AMOUNT..=MAX_AMOUNT).contains(&balance) {
+        return invalid("期初餘額超過上限");
+    }
+    let w = parse_when(at)?;
+    let base = Txn {
+        id: String::new(),
+        kind: "opening".into(),
+        status: "pending".into(),
+        account_id: account.into(),
+        counter_account_id: None,
+        category_id: Some("equity-opening".into()),
+        amount_minor: balance.abs(),
+        fee_minor: 0,
+        currency: "TWD".into(),
+        occurred_at: w.utc,
+        tz: w.tz,
+        trade_date: w.date,
+        posted_on: None,
+        merchant: String::new(),
+        merchant_key: String::new(),
+        note: String::new(),
+        reference: None,
+        related_id: None,
+        reversed_by: None,
+        posted_by_event: None,
+    };
+    let lines = [
+        (Some(account.to_owned()), None, balance),
+        (None, Some("equity-opening".to_owned()), -balance),
+    ];
+    derived(c, &base, "opening", "期初餘額", &lines).await?;
+    Ok(())
+}
+
+/// 沖銷：寫一筆相反的分錄（包含先前改分類的調整），原交易保留
+pub async fn reverse(c: &mut SqliteConnection, actor: &str, id: &str) -> Result<String> {
+    let t = load(c, id).await?;
+    if t.status != "posted" || matches!(t.kind.as_str(), "reversal" | "reclass") {
+        return conflict("只有已入帳的原始交易可以沖銷");
+    }
+    if t.reversed_by.is_some() {
+        return conflict("這筆交易已經沖銷過了");
+    }
+    let refunds: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM transactions WHERE related_id=? AND kind='card_refund'
+         AND status IN ('pending','posted') AND reversed_by IS NULL",
+    )
+    .bind(id)
+    .fetch_one(&mut *c)
+    .await?;
+    if refunds > 0 {
+        return conflict("這筆交易有關聯的退款，請先處理退款");
+    }
+    let lines: Vec<Entry> = sqlx::query_as(
+        "SELECT e.account_id, e.category_id, -sum(e.amount_minor) FROM ledger_entries e
+         JOIN transactions t ON t.id=e.transaction_id WHERE t.id=?1 OR (t.related_id=?1 AND t.kind='reclass')
+         GROUP BY 1,2 HAVING sum(e.amount_minor)<>0",
+    )
+    .bind(id)
+    .fetch_all(&mut *c)
+    .await?;
+    let rid = derived(c, &t, "reversal", "沖銷", &lines).await?;
+    sqlx::query("UPDATE transactions SET reversed_by=? WHERE id=?")
+        .bind(&rid)
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    audit(c, actor, "reverse", id, json!({ "reversal": rid })).await?;
+    Ok(rid)
+}
+
+/// 改分類：待入帳直接改；已入帳則用一筆調整分錄搬移，不動原分錄
+pub async fn reclassify(
+    c: &mut SqliteConnection,
+    actor: &str,
+    id: &str,
+    category: &str,
+) -> Result<()> {
+    let t = load(c, id).await?;
+    let Some(old) = t.category_id.clone().filter(|_| {
+        matches!(
+            t.kind.as_str(),
+            "card_purchase" | "card_refund" | "expense" | "income"
+        )
+    }) else {
+        return invalid("這種交易沒有分類");
+    };
+    if t.reversed_by.is_some() || !matches!(t.status.as_str(), "pending" | "posted") {
+        return conflict("這筆交易已失效，不能改分類");
+    }
+    let same: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM categories a JOIN categories b ON a.kind=b.kind WHERE a.id=? AND b.id=?)",
+    )
+    .bind(&old)
+    .bind(category)
+    .fetch_one(&mut *c)
+    .await?;
+    if !same {
+        return invalid("找不到分類，或分類與收支方向不符");
+    }
+    if old == category {
+        return Ok(());
+    }
+    if t.status == "posted" {
+        let sign = if matches!(t.kind.as_str(), "card_purchase" | "expense") {
+            1
+        } else {
+            -1
+        };
+        let lines = [
+            (None, Some(category.to_owned()), sign * t.amount_minor),
+            (None, Some(old.clone()), -sign * t.amount_minor),
+        ];
+        derived(c, &t, "reclass", "更正分類", &lines).await?;
+    }
+    sqlx::query("UPDATE transactions SET category_id=? WHERE id=?")
+        .bind(category)
+        .bind(id)
+        .execute(&mut *c)
+        .await?;
+    audit(
+        c,
+        actor,
+        "reclassify",
+        id,
+        json!({ "from": old, "to": category }),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -453,32 +560,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn database_itself_rejects_unbalanced_and_edited_entries() {
-        let l = Ledger::in_memory().unwrap();
-        l.conn
-            .execute_batch(
-                "INSERT INTO entries (id,date,currency) VALUES ('x','2027-01-01','TWD');
-                 INSERT INTO postings (entry_id,account_id,amount) VALUES ('x','cash-twd',-100),('x','exp-food',99);",
-            )
-            .unwrap();
-        let post = "UPDATE entries SET posted=1 WHERE id='x'";
-        assert!(l.conn.execute_batch(post).is_err());
-        assert!(!l.check().unwrap().ok, "未過帳的分錄要被查出來");
-        l.conn
-            .execute_batch(
-                "INSERT INTO postings (entry_id,account_id,amount) VALUES ('x','exp-food',1)",
-            )
-            .unwrap();
-        l.conn.execute_batch(post).unwrap();
-        assert!(l.check().unwrap().ok);
-        for sql in [
-            "UPDATE entries SET note='改' WHERE id='x'",
-            "DELETE FROM entries",
-            "UPDATE postings SET amount=5",
-            "DELETE FROM postings",
-            "INSERT INTO postings (entry_id,account_id,amount) VALUES ('x','exp-food',1)",
-        ] {
-            assert!(l.conn.execute_batch(sql).is_err(), "{sql}");
-        }
+    fn merchant_ignores_width_case_and_symbols() {
+        assert_eq!(merchant_key("ＡＢＣ－Store 1"), "abcstore1");
+        assert_eq!(merchant_key("示範 餐廳"), merchant_key("示範餐廳"));
+        assert_ne!(merchant_key("示範餐廳"), merchant_key("示範餐廳二店"));
+    }
+
+    #[test]
+    fn keeps_original_zone_and_trade_date() {
+        let w = parse_when("2027-01-02T00:30:00+08:00").unwrap();
+        assert_eq!(
+            (w.utc.as_str(), w.tz.as_str(), w.date.as_str()),
+            ("2027-01-01T16:30:00Z", "+08:00", "2027-01-02")
+        );
+        assert!(parse_when("2027-01-02").is_err());
+        assert!(check_date("2027-02-30").is_err());
+        assert!(check_date("2027-2-3").is_err());
     }
 }

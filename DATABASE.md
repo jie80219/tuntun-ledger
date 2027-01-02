@@ -1,19 +1,19 @@
-# 資料庫
+# 資料庫（囤囤自動帳）
 
-SQLite WAL，結構在 `backend/migrations/`，版本記在 `PRAGMA user_version`，啟動時自動升級。
+結構與說明在 `backend/migrations/0001_init.sql`，啟動時由 SQLx 自動升級。
 
-| 資料表 | 內容 |
+| 資料表 | 用途 |
 |---|---|
-| `accounts` | 資產、負債、收入分類、支出分類、權益。資產與負債有固定幣別 |
-| `entries` | 一筆帳：日期、幣別、備註；`reverses` 指向被沖銷的帳 |
-| `postings` | 分錄的每一行：帳戶與金額 |
-| `idempotency` | 每把 key 的請求雜湊與第一次的回應 |
+| `accounts`、`categories` | 帳戶；收入、支出與期初權益分類 |
+| `transactions`、`ledger_entries` | 交易與分錄。借方為正、貸方為負 |
+| `source_events`、`transaction_sources` | 來源原始欄位，以及它屬於哪筆交易 |
+| `review_tasks`、`audit_log` | 待確認事項；只能新增的處理紀錄 |
+| `balance_snapshots` | 實際餘額快照與當時帳本值 |
+| `imports`、`import_rows` | 匯入預覽與進度 |
+| `idempotency_keys`、`sessions`、`devices`、`meta` | 冪等、登入、權杖摘要、資料版本 |
 
-`accounts.archived` 已預留檢查，但還沒有封存的 API。
+交易狀態：`pending` 待入帳（沒有分錄）、`posted` 已入帳、`cancelled` 已取消、`merged` 已併入其他交易。
 
-## 規則
+由觸發器保證：交易必須先待入帳；入帳時至少兩行分錄且總和為 0；入帳後金額、帳戶、入帳日與分錄不可更改；交易與處理紀錄不可刪除。
 
-- 金額是最小單位整數（TWD 為元、USD 為分）。借方為正，貸方為負。
-- 資產增加為正；信用卡欠款為負；支出分類為正；收入分類為負。
-- 寫入順序是分錄、各行、過帳。過帳時觸發器檢查至少兩行且總和為 0，之後拒絕修改與刪除。
-- 冪等紀錄和帳目在同一個交易寫入，目前永久保留。
+餘額不另外儲存，一律由分錄加總。

@@ -1,0 +1,2 @@
+external_id,account_id,kind,amount_minor,currency,occurred_at,posted_on,merchant
+stmt-001,card-demo,card_purchase,185,TWD,2027-01-02T12:30:00+08:00,2027-01-03,示範餐廳
